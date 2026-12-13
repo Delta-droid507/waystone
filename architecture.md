@@ -55,7 +55,7 @@ waystone/
 
 Use `workspace/` for the project catalog, stories, work logs, and imports. Use `store/` for published knowledge, proposals, screenshots, and operational state managed by Waystone. Source code, tests, and product documentation live at the project level.
 
-Version source code, documentation, synthetic test fixtures, and the explicit folder placeholders. Each fixed data directory has a file called `dummy` so Git preserves the folder. Git ignores the live project catalog, virtual environment, screenshots, memory, history, work logs, queue, index, state, and import staging. Keep runtime writes inside those local paths and keep dummy files free of live data. Git shares only the listed dummy files under `workspace/` and `store/`.
+Version source code, documentation, synthetic test fixtures, and the explicit folder placeholders. Each fixed data directory has a file called `dummy.txt` so Git preserves the folder. Git ignores the live project catalog, virtual environment, screenshots, memory, history, work logs, queue, index, state, and import staging. Keep runtime writes inside those local paths and keep dummy files free of live data. Git shares only the listed dummy files under `workspace/` and `store/`.
 
 ### Knowledge routing and project scope
 

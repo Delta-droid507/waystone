@@ -49,7 +49,7 @@ The result includes the lesson’s record ID and source. For a batch of selected
 - `store/` holds knowledge, history, proposals, screenshots, and operational state.
 - `src/` and `tests/` hold the package and its synthetic tests.
 
-Git tracks the explicitly listed `dummy` files to preserve the folder structure. Local memory, work logs, screenshots, and other runtime files are ignored. See [the architecture](architecture.md) for CLI commands, storage, and recovery.
+Git tracks the explicitly listed `dummy.txt` files to preserve the folder structure. Local memory, work logs, screenshots, and other runtime files are ignored. See [the architecture](architecture.md) for CLI commands, storage, and recovery.
 
 ## Status and contributing
 
