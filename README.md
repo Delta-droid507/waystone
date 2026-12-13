@@ -50,7 +50,7 @@ waystone_demo review approve "$event_id" --revision "$revision"
 waystone_demo search '"archive filenames"'
 ```
 
-The result includes the lesson’s record ID and source. To import selected Codex memories, see [the payload format](architecture.md#one-time-codex-app-payload). To configure project scope, start with the [example project catalog](projects.example.toml) and save your copy as `workspace/projects.toml`.
+The result includes the lesson’s record ID and source. To import selected Codex memories, see [the payload format](docs/architecture.md#one-time-codex-app-payload). To configure project scope, start with the [example project catalog](projects.example.toml) and save your copy as `workspace/projects.toml`.
 
 ## 3. Guide to the file structure
 
@@ -65,6 +65,6 @@ The result includes the lesson’s record ID and source. To import selected Code
 | `store/screenshots/` | Local screenshots. |
 | `src/waystone/` | The Python CLI and memory implementation. |
 | `tests/` | Tests and synthetic data. Run `python3 -B -m unittest discover -s tests` from the repository root. |
-| [`docs/engineering/`](docs/engineering/) | Architecture notes, design decisions, and the development backlog. |
+| [`docs/`](docs/) | Architecture notes, design decisions, and the development backlog. |
 
-Under `workspace/` and `store/`, Git allows only the designated `dummy.txt` files that preserve the directory layout. For CLI reference, storage design, and recovery behavior, see [the architecture](architecture.md).
+Under `workspace/` and `store/`, Git allows only the designated `dummy.txt` files that preserve the directory layout. For CLI reference, storage design, and recovery behavior, see [the architecture](docs/architecture.md).

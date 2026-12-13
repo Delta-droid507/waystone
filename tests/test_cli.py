@@ -32,6 +32,17 @@ class WaystoneCLI(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         return result.stderr
 
+    def test_default_root_from_an_unrelated_workspace(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", "from waystone.cli import default_root; print(default_root())"],
+            cwd=self.root,
+            env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(result.stdout.strip()), REPOSITORY)
+
     def stage(self, entries, name="example.json"):
         staging = self.root / "workspace/imports" / "codex"
         staging.mkdir(parents=True, exist_ok=True)

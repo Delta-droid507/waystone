@@ -71,9 +71,10 @@ def work_commands(commands):
 
 
 def default_root():
-    for path in Path(__file__).resolve().parents:
-        if (path / "architecture.md").is_file() and (path / "pyproject.toml").is_file():
-            return path
+    module = Path(__file__).resolve()
+    root = module.parent.parent.parent
+    if module == root / "src/waystone/cli.py" and (root / "pyproject.toml").is_file():
+        return root
     raise WaystoneError("Cannot locate the installation root. Use --root to select the Waystone directory")
 
 
