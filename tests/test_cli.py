@@ -224,12 +224,18 @@ roots = ["/example/cedar"]
 
     def test_after_action_review_stays_in_history_and_has_a_stable_group_link(self):
         event = self.capture("Release review", "The output path was unexpected.", kind="after_action", group="releases")
+        knowledge = self.root / "store/knowledge"
+        (knowledge / "README.md").write_text(
+            "# Knowledge\n\nOpen a record ID with `waystone show` and the relevant request context.\n\n"
+            "## Development\n"
+        )
         review_id = self.approve(event)["record_id"]
         self.assertEqual(self.cli("search", "unexpected"), [])
         self.assertEqual(self.cli("show", review_id, "--history")["tier"], "recent")
         group = self.root / "store/knowledge/history/groups/development/releases.md"
         self.assertIn(review_id, group.read_text())
-        self.assertIn("releases.md", (self.root / "store/knowledge/README.md").read_text())
+        self.assertIn("releases.md", (knowledge / "routes.md").read_text())
+        self.assertFalse((knowledge / "README.md").exists())
 
     def test_project_name_as_the_subject_is_inferred_but_comparison_asks(self):
         self.catalog()

@@ -11,7 +11,7 @@ Waystone is a standalone local memory store. Its Python package, virtual environ
 
 ## 2. Build the knowledge router and history tiers
 
-- Start at `store/knowledge/README.md` and use short **Read when** routes to current topics and after-action review groups. Link a single review from each relevant group. Make **Development** a top-level category. Add Linux Mint, Cinnamon, and Nemo as Development topics when the work produces relevant records. Check the route links and confirm their behavior on subsequent real tasks.
+- Start at `store/knowledge/routes.md` and use short **Read when** routes to current topics and after-action review groups. Link a single review from each relevant group. Make **Development** a top-level category. Add Linux Mint, Cinnamon, and Nemo as Development topics when the work produces relevant records. Check the route links and confirm their behavior on subsequent real tasks.
 - Keep the user’s store owner-only. Resolve project scope inside Waystone for each request and imported entry using the rules below.
 - Keep current facts, preferences, and procedures in `store/knowledge/topics/`. Give each record a stable ID, scope, source references, confirmation date, and status. Retain 30 days of detailed Waystone history, including after-action reviews and status transitions. Condense older history into monthly summaries by scope with source links and record IDs. Keep those summaries until forgotten. An active item stays current while its evidence still supports it. Ordinary recall uses current knowledge, and historical lookups label results with their dates and status.
 - Apply owner, project scope, status, and revocation checks to FTS, `show`, routed links, and the Markdown fallback. Return the best five relevant results with their source and confirmation date. Mark time-sensitive claims with `verification_required` in recall so the caller rechecks the owning source before relying on them. Resolve `forget` across active records, queued items, staging, and historical summaries. Use each summary’s source IDs to identify affected summaries. Withhold an affected summary until it is regenerated or removed. Block replay, reimport, and restored recall using a durable revocation marker tied to the record and known source identities. Store no lesson text in the marker. Genuinely new evidence may produce a proposal for the same lesson, with manual approval required before publication. This release uses short-lived operation journals for recovery and creates no periodic backups. Applying revocations before recall and rebuild prevents externally restored Markdown from reappearing.
@@ -34,7 +34,7 @@ waystone/
 │       └── closed/<story-id>/
 └── store/                                 # Waystone-managed memory and state
     ├── knowledge/
-    │   ├── README.md                      # Read when routes
+    │   ├── routes.md                      # Read when routes
     │   ├── topics/<scope>/<record-id>.md  # Current knowledge
     │   └── history/
     │       ├── groups/<scope>/<group>.md
@@ -47,7 +47,7 @@ waystone/
         └── revocations.jsonl              # Durable forget markers
 ```
 
-- Create the local `store/knowledge/README.md` using `store/knowledge/README.template.md` as a guide. Add the topic from the first relevant Development case. Add project pages, personal preferences, history groups, and monthly summaries as work calls for them. The file names in the tree are examples of where those records would go.
+- Waystone generates the local `store/knowledge/routes.md` from published topics and history groups. Add the topic from the first relevant Development case. Add project pages, personal preferences, history groups, and monthly summaries as work calls for them. The file names in the tree are examples of where those records would go.
 - Keep one current copy of each fact or preference under `topics/`. Use the same scope in topic paths and history paths, such as `development`, `personal`, or `projects/<project-id>`. History groups link by stable event ID so a review remains traceable after it moves into a monthly summary.
 - Build the search index from eligible knowledge records. Keep pending candidates, migration material, and screenshots outside routine recall. Preserve revocation markers when rebuilding the index.
 
@@ -55,11 +55,11 @@ waystone/
 
 Use `workspace/` for the project catalog, stories, work logs, and imports. Use `store/` for published knowledge, proposals, screenshots, and operational state managed by Waystone. Source code, tests, and product documentation live at the project level.
 
-Version source code, documentation, synthetic test fixtures, and the explicit templates. Each fixed data directory has a `README.template.md` that describes its contents. Git ignores the live project catalog, virtual environment, screenshots, memory, history, work logs, queue, index, state, and import staging. Keep runtime writes inside those local paths and keep templates free of live data. The loaders skip template files when reading knowledge or processing local inputs.
+Version source code, documentation, synthetic test fixtures, and the explicit folder placeholders. Each fixed data directory has a file called `dummy` so Git preserves the folder. Git ignores the live project catalog, virtual environment, screenshots, memory, history, work logs, queue, index, state, and import staging. Keep runtime writes inside those local paths and keep dummy files free of live data. Git shares only the listed dummy files under `workspace/` and `store/`.
 
 ### Knowledge routing and project scope
 
-`store/knowledge/README.md` lists topic labels and stable record IDs for relevant cases. Open records through `waystone show` so routed recall uses the same eligibility checks as search and history.
+`store/knowledge/routes.md` lists topic labels and stable record IDs for relevant cases. Open records through `waystone show` so routed recall uses the same eligibility checks as search and history.
 
 1. Waystone uses a local `workspace/projects.toml` catalog of known project IDs, names, aliases, and dedicated workspace or repository roots. Start from `projects.example.toml`. It looks at the current request or payload entry, its task or story context if available, and canonical workspace or evidence paths. Use the most specific dedicated root. Keep shared workspaces unmapped. A unique project alias or repository reference counts when it identifies the subject of the work. An incidental mention or quoted reference alone supplies insufficient evidence.
 2. Infer a single project when the relevant evidence agrees. A mapped workspace can supply the scope for a short follow-up. Clearly general, personal, or shared Development requests use their relevant non-project scope and need no clarification. Resolve each imported entry independently so a mixed payload can contain several projects.

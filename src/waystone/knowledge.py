@@ -308,4 +308,7 @@ class Knowledge:
                     output.append(f"- **Read when** looking for {path.stem} history. "
                                   f"[Review group]({path.relative_to(self.store.path('store/knowledge'))}).")
             output.append("")
-        self.store.write(self.store.path("store/knowledge", "README.md"), "\n".join(output))
+        self.store.write(self.store.path("store/knowledge", "routes.md"), "\n".join(output))
+        legacy = self.store.path("store/knowledge", "README.md")
+        if legacy.is_file() and self.store.read(legacy).startswith("\n".join(output[:4])):
+            self.store.remove(legacy)

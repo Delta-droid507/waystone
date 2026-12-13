@@ -1,19 +1,19 @@
 # Waystone
 
-Local memory for agentic engineering that builds knowledge of your work, personal context, and lessons learned over time, helping your agents become more effective with each task.
+**Give your coding agents a head start on every task.**
+
+The longer you work on a project, the more you learn about it. A new agent session can still send you back to explaining the same decision, digging up the same workaround, or reminding the agent how you work. Waystone gives developers a local memory that builds with each reviewed lesson. Your agents can draw on the project decisions, personal context, and hard-won lessons that matter to the next task. You spend less time repeating yourself and more time building.
 
 ## Why choose Waystone?
 
-An agent can finish a task and still lose the context that would make the next task easier. Waystone lets you keep the decisions, preferences, and lessons that are worth carrying forward. Each approved entry adds to a searchable record of how you work, what matters in your current situation, and what has already been tried.
+- **Carry decisions forward.** Recall why a deployment step changed or how a tricky bug was diagnosed, with a source and confirmation date.
+- **Bring the right context into each project.** Waystone uses the request and workspace to infer the project and asks when the evidence is ambiguous.
+- **Choose what your agents remember.** Inspect proposals, approve useful lessons, and correct them as your work changes.
+- **Keep your memory local.** Records live in Markdown. SQLite ranks search results and can rebuild its index from those records.
 
-- **Build on earlier work.** Find the reasoning and lessons from previous tasks with their sources and confirmation dates.
-- **Recall the right context.** Waystone infers the project from the workspace, task, or request and asks when the evidence is ambiguous.
-- **Choose what becomes memory.** Review proposals before publication. Correct a record as evidence changes or forget it to prevent recall and reimport.
-- **Keep the data local.** Markdown is the source of truth. SQLite provides ranked search and its index can be rebuilt from the stored records.
+## Get started
 
-## Install
-
-Waystone runs on Linux with Python 3.11 or newer and SQLite FTS5. It has no third-party runtime dependencies. From the project root:
+Waystone is a Linux CLI. It needs Python 3.11 or newer with SQLite FTS5 support and has no third-party runtime dependencies. From the repository root:
 
 ```sh
 python3 -m venv .venv
@@ -21,49 +21,44 @@ python3 -m venv .venv
 .venv/bin/waystone status
 ```
 
-The first invocation makes the selected Waystone root owner-only. The installed command can be called by absolute path from another working directory. Use `--root /path/to/waystone-data` before the command to run against an existing separate directory, such as a disposable test store.
+The first CLI invocation makes the selected Waystone directory owner-only. Use an existing separate directory with `waystone --root /path/to/data` if you want to try it in an isolated store.
 
-## Import and recall a lesson
+### Save and recall a lesson
 
-Save a one-time Codex app payload under `workspace/imports/codex/`. A version 1 payload follows this format:
-
-```json
-{
-  "version": 1,
-  "captured_at": "2026-01-15",
-  "entries": [
-    {
-      "id": "export-check",
-      "title": "Check exported filenames",
-      "lesson": "Check the names in the exported archive before sharing it.",
-      "scope": "development",
-      "sources": ["codex:example-thread#message-1"]
-    }
-  ]
-}
-```
-
-Use a source reference specific enough to identify the evidence. For project entries, pass useful context such as `"context": {"workspace": "/path/to/project", "repository": "example-project"}`. Copy [the catalog template](projects.example.toml) to `workspace/projects.toml` and register dedicated project roots and names. If a staged entry needs clarification, use the candidate projects in the response and repeat the import with `--confirm entry-id=project-id` once the user answers.
+Capture a sample proposal and read what Waystone would publish.
 
 ```sh
-.venv/bin/waystone import-payload workspace/imports/codex/example.json
-.venv/bin/waystone review list
-.venv/bin/waystone review show <event-id>
-.venv/bin/waystone review approve <event-id> --revision <revision>
-.venv/bin/waystone search '"exported filenames"'
-.venv/bin/waystone show <record-id>
+queued=$(printf '%s\n' '{"title":"Check export filenames","lesson":"Check archive filenames before sharing an export.","scope":"development","sources":["example:export-check"]}' | .venv/bin/waystone capture)
+event_id=$(printf '%s\n' "$queued" | .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["event_id"])')
+.venv/bin/waystone review show "$event_id"
 ```
 
-Angle-bracket placeholders stand for the values returned by the previous commands. Local `capture` accepts a single entry on standard input without the payload envelope or entry ID. Use `kind: "after_action"` for a historical review, or supply `record_id` and new evidence for a correction. For a time-sensitive claim, set `time_sensitive` to `true`. Recall flags it for verification against its owning source.
+When you’re happy with the preview, approve that revision and try a search.
 
-Agents can pass the actual request, workspace, and relevant story or task ID as `--context-json`. A `needs_clarification` response contains the question they should ask before retrying with the user's confirmed project. `--history` includes historical material. `process-queue` retries interrupted work and compacts eligible history. `forget <record-id>` removes the record from recall and prevents known copies from returning.
+```sh
+revision=$(.venv/bin/waystone review show "$event_id" | .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["revision"])')
+.venv/bin/waystone review approve "$event_id" --revision "$revision"
+.venv/bin/waystone search '"archive filenames"'
+```
 
-## Directory layout
+The result includes the lesson’s record ID and source. For a batch of selected memories, save a one-time Codex app payload to `workspace/imports/codex/` and import it through the same review workflow. See [the Codex payload format](architecture.md#one-time-codex-app-payload) and the [example project catalog](projects.example.toml).
 
-| Directory | Contents |
-| --- | --- |
-| `workspace/` | The project catalog, stories and logs, and staged imports |
-| `store/` | Published knowledge, history, proposals, screenshots, and operational state |
-| `src/` and `tests/` | Package code and synthetic tests |
+## Project layout
 
-Each shared data directory ships with a `README.template.md`. Runtime data is Git-ignored. Run `python3 -B -m unittest discover -s tests` for the CLI tests, or see [the architecture](architecture.md) for storage, recovery, and workflow details.
+- `workspace/` holds local project settings, stories, logs, and staged imports.
+- `store/` holds knowledge, history, proposals, screenshots, and operational state.
+- `src/` and `tests/` hold the package and its synthetic tests.
+
+Git tracks the explicitly listed `dummy` files to preserve the folder structure. Local memory, work logs, screenshots, and other runtime files are ignored. See [the architecture](architecture.md) for CLI commands, storage, and recovery.
+
+## Status and contributing
+
+Waystone is in early development. Use synthetic data when evaluating it. For help or bug reports, open a GitHub issue with the command, expected result, and a synthetic example.
+
+Run the test suite before submitting a change.
+
+```sh
+python3 -B -m unittest discover -s tests
+```
+
+A repository license has yet to be selected.
