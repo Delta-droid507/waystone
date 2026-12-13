@@ -83,7 +83,10 @@ class ProjectCatalog:
         return {key for key, names in self.projects.items() if names.intersection(values)}
 
     def subject(self, request):
-        clean = re.sub(r'`[^`]*`|"[^"]*"|“[^”]*”|(?m:^>.*$)', " ", request).casefold()
+        clean = re.sub(
+            r"""`[^`]*`|"[^"]*"|“[^”]*”|(?<!\w)'[^'\r\n]*'(?!\w)|‘[^’\r\n]*’|(?m:^\s*>.*$)""",
+            " ", request,
+        ).casefold()
         comparing = re.match(r"^\s*(compare|contrast|difference between)\b", clean)
         matches = set()
         for key, aliases in self.projects.items():

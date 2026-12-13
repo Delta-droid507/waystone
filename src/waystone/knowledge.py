@@ -5,12 +5,13 @@ from pathlib import Path
 import re
 import sqlite3
 
-from .scope import validate_scope
+from .scope import SHARED_SCOPES, validate_scope
 from .store import WaystoneError, fingerprint, identifier, iso_date, sync_directory, text_field
 
 
 STATUSES = frozenset({"current", "superseded", "retired"})
 MARKER = "<!-- waystone "
+SHARED_ROUTES_MARKER = "<!-- waystone shared routes -->"
 SCHEMA = """
 CREATE TABLE memory_records (
     record_id TEXT NOT NULL UNIQUE,
@@ -31,6 +32,20 @@ def sources(value):
     return list(dict.fromkeys(text_field(item, "Source reference", single_line=True) for item in value))
 
 
+def copy_keys(title, body, references):
+    return {fingerprint([title.strip(), body.strip(), fingerprint(ref)]) for ref in sources(references)}
+
+
+def member_copy_keys(member):
+    copies = member.get("copy_ids")
+    if copies is not None:
+        return set(copies)
+    if member["summary"].endswith("…"):
+        return set()
+    previous = member["summary"].split(" Previous status:", 1)[0]
+    return copy_keys(member["title"], previous, member["sources"])
+
+
 @dataclass(frozen=True)
 class Record:
     metadata: dict
@@ -45,6 +60,10 @@ class Record:
     @property
     def revision(self):
         return fingerprint([self.metadata, self.title, self.body])
+
+    @property
+    def copy_ids(self):
+        return set(self.metadata.get("copy_ids", [])) | copy_keys(self.title, self.body, self.metadata["sources"])
 
     def markdown(self):
         header = json.dumps(self.metadata, ensure_ascii=False, sort_keys=True).replace("--", r"\u002d\u002d")
@@ -90,6 +109,23 @@ def record_directory(store, scope, tier):
     return store.path("store/knowledge", "history", tier, validate_scope(scope))
 
 
+def monthly_record(path, summary_id, scope, members):
+    members = sorted(members, key=lambda member: (member["date"], member["id"]))
+    metadata = {
+        "id": summary_id, "scope": scope, "confirmed_on": members[-1]["date"],
+        "status": "current", "tier": "monthly", "members": members,
+        "time_sensitive": any(member.get("time_sensitive", False) for member in members),
+        "sources": sorted({source for member in members for source in member["sources"]}),
+        "record_ids": sorted({item for member in members for item in [member["id"], *member["record_ids"]]}),
+    }
+    body = "\n\n".join(
+        f"- {member['date']} · {member['status']} · `{member['id']}` · {member['title']}\n"
+        f"  {member['summary']}\n  Sources: {', '.join(member['sources'])}"
+        for member in members
+    )
+    return Record(metadata, f"History for {path.stem}", body, path)
+
+
 def literal_expression(query):
     phrases = []
     for phrase, word in re.findall(r'"([^"]*)"|([^\s"]+)', query):
@@ -110,16 +146,45 @@ class Knowledge:
             return []
         rows = [json.loads(line) for line in self.store.read(path).splitlines() if line.strip()]
         for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("record_ids"), list) or not isinstance(row.get("source_ids"), list):
+            if not isinstance(row, dict):
                 raise WaystoneError("Revocation state is invalid")
+            for keys in (row.get("record_ids"), row.get("source_ids"), row.get("copy_ids", [])):
+                if not isinstance(keys, list) or any(not isinstance(key, str) or not key for key in keys):
+                    raise WaystoneError("Revocation state is invalid")
         return rows
 
-    def revoked(self, ids, references, revocations=None):
+    def revoked(self, ids, references, revocations=None, *, copies=()):
         if revocations is None:
             revocations = self.revocations()
-        source_ids = {fingerprint(reference) for reference in references}
-        return any(set(ids).intersection(row["record_ids"]) or source_ids.intersection(row["source_ids"])
-                   for row in revocations)
+        source_ids = {fingerprint(reference.strip()) for reference in references}
+        ids, copies = set(ids), set(copies)
+        return any(ids.intersection(row["record_ids"]) or source_ids.intersection(row["source_ids"])
+                   or copies.intersection(row.get("copy_ids", [])) for row in revocations)
+
+    def visible(self, record, revocations, scopes=None):
+        scope = record.metadata["scope"]
+        if record.metadata["tier"] == "monthly":
+            members = [
+                member for member in record.metadata["members"]
+                if self.in_scope(member["record_ids"], scope, scopes) and not self.revoked(
+                    [member["id"], *member["record_ids"]], member["sources"], revocations,
+                    copies=member_copy_keys(member),
+                )
+            ]
+            if not members:
+                return None
+            if len(members) != len(record.metadata["members"]):
+                return monthly_record(record.path, record.id, record.metadata["scope"], members)
+            return record
+        ids = [record.id, *record.metadata.get("record_ids", [])]
+        if not self.in_scope(ids, scope, scopes):
+            return None
+        return None if self.revoked(ids, record.metadata["sources"], revocations,
+                                    copies=record.copy_ids) else record
+
+    @staticmethod
+    def in_scope(ids, scope, scopes):
+        return scopes is None or all(scopes.get(related, scope) == scope for related in ids)
 
     def provenance_path(self):
         return self.store.path("store/state", "provenance.json")
@@ -127,12 +192,15 @@ class Knowledge:
     def provenance(self):
         return self.store.json(self.provenance_path(), default={})
 
-    def add_provenance(self, record_id, references):
+    def add_provenance(self, record_id, copies):
         rows = self.provenance()
-        records = set(rows.get(record_id, []))
-        revised = records | {fingerprint(reference) for reference in references}
-        if revised != records:
-            rows[record_id] = sorted(revised)
+        entry = rows.get(record_id, {})
+        if isinstance(entry, list):
+            entry = {"legacy_source_ids": entry}
+        saved = set(entry.get("copy_ids", []))
+        revised = saved | set(copies)
+        if revised != saved:
+            rows[record_id] = {**entry, "copy_ids": sorted(revised)}
             self.store.write_json(self.provenance_path(), rows)
 
     def all_records(self, *, include_revoked=False):
@@ -140,23 +208,35 @@ class Knowledge:
         revocations = [] if include_revoked else self.revocations()
         tiers = {"current": "store/knowledge/topics", "recent": "store/knowledge/history/recent",
                  "monthly": "store/knowledge/history/monthly"}
+        duplicates = set()
         for tier, directory in tiers.items():
-            for path in self.store.files(directory, "*.md"):
+            for path in self.store.files(directory, "*.md", tolerate_errors=True):
                 if path.name == "README.template.md":
                     continue
-                record = read_record(self.store, path, tier)
-                if record.id in result:
-                    raise WaystoneError("Duplicate knowledge record ID")
-                if not self.revoked([record.id, *record.metadata.get("record_ids", [])],
-                                    record.metadata["sources"], revocations):
+                try:
+                    record = read_record(self.store, path, tier)
+                    record = record if include_revoked else self.visible(record, revocations)
+                except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
+                    self.store.report(path, error)
+                    continue
+                if record is None:
+                    continue
+                if include_revoked:
+                    # Cleanup has to inspect both copies of a duplicate ID.
+                    result[str(path)] = record
+                else:
+                    if record.id in result or record.id in duplicates:
+                        duplicates.add(record.id)
+                        self.store.report(path, WaystoneError("Duplicate record ID"))
                     result[record.id] = record
         if include_revoked:
             return result
+        for key in duplicates:
+            result.pop(key, None)
         scopes = {record.id: record.metadata["scope"] for record in result.values()
                   if record.metadata["tier"] == "current"}
-        return {key: record for key, record in result.items()
-                if all(scopes.get(related, record.metadata["scope"]) == record.metadata["scope"]
-                       for related in record.metadata.get("record_ids", []))}
+        visible = (self.visible(record, revocations, scopes) for record in result.values())
+        return {record.id: record for record in visible if record is not None}
 
     def put(self, record):
         self.store.write(record.path, record.markdown())
@@ -191,7 +271,7 @@ class Knowledge:
         if target.exists() and read_record(self.store, target, "current").revision != record.revision:
             raise WaystoneError("A different record is already at the new scope")
         self.store.remove(previous)
-        if not self.revoked([record_id], meta["sources"]):
+        if not self.revoked([record_id], meta["sources"], copies=record.copy_ids):
             self.put(record)
         self.store.remove(marker)
         return True
@@ -289,12 +369,14 @@ class Knowledge:
             raise WaystoneError("No eligible record with that ID")
         return record.response(self.store.root)
 
-    def route(self):
+    def routes(self, allowed=SHARED_SCOPES):
         current = [record for record in self.all_records().values()
-                   if record.metadata["tier"] == "current" and record.metadata["status"] == "current"]
-        groups = [path for path in self.store.files("store/knowledge/history/groups", "*.md")
+                   if record.metadata["tier"] == "current" and record.metadata["status"] == "current"
+                   and record.metadata["scope"] in allowed]
+        groups = [path for path in self.store.files("store/knowledge/history/groups", "*.md", tolerate_errors=True)
                   if path.name != "README.template.md"]
         group_root = self.store.path("store/knowledge/history/groups")
+        groups = [path for path in groups if str(path.parent.relative_to(group_root)) in allowed]
         output = ["# Knowledge", "", "Open a record ID with `waystone show` and the relevant request context.", ""]
         scopes = sorted({record.metadata["scope"] for record in current}
                         | {str(path.parent.relative_to(group_root)) for path in groups} | {"development"})
@@ -308,7 +390,26 @@ class Knowledge:
                     output.append(f"- **Read when** looking for {path.stem} history. "
                                   f"[Review group]({path.relative_to(self.store.path('store/knowledge'))}).")
             output.append("")
-        self.store.write(self.store.path("store/knowledge", "routes.md"), "\n".join(output))
+        return "\n".join(output)
+
+    def route(self):
+        markdown = self.routes()
+        self.store.write(self.store.path("store/knowledge", "routes.md"), f"{SHARED_ROUTES_MARKER}\n{markdown}")
         legacy = self.store.path("store/knowledge", "README.md")
-        if legacy.is_file() and self.store.read(legacy).startswith("\n".join(output[:4])):
+        if legacy.is_file() and self.store.read(legacy).startswith(markdown.split("## ", 1)[0].rstrip()):
             self.store.remove(legacy)
+
+    def ensure_shared_routes(self):
+        current = self.store.root / "store/knowledge/routes.md"
+        legacy = current.with_name("README.md")
+        try:
+            refresh = legacy.is_file() or (
+                current.exists() and not self.store.read(current).startswith(SHARED_ROUTES_MARKER)
+            )
+        except (OSError, WaystoneError, UnicodeError):
+            refresh = True
+        if refresh:
+            try:
+                self.route()
+            except (OSError, WaystoneError, UnicodeError) as error:
+                self.store.report(current, error)

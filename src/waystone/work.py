@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from .scope import validate_scope
@@ -12,7 +14,7 @@ STATES = ("backlog", "active", "closed")
 
 @dataclass(frozen=True)
 class Story:
-    path: object
+    path: Path
     metadata: dict
 
     @property
@@ -62,7 +64,7 @@ class Work:
         return context
 
     def read_metadata(self, path):
-        line = self.store.read(path).splitlines()[0]
+        line = self.store.read(path).partition("\n")[0]
         if not line.startswith("<!-- waystone-work ") or not line.endswith(" -->"):
             raise WaystoneError("Invalid Waystone work metadata")
         return json.loads(line[len("<!-- waystone-work "):-4])
@@ -83,15 +85,22 @@ class Work:
         title = text_field(title, "Story title", single_line=True)
         done_when = text_field(done_when, "Completion condition")
         validate_scope(scope)
-        existing = [int(path.parent.name[1:]) for path in self.store.files("workspace/work", "story.md")
+        existing = [int(path.parent.name[1:]) for path in self.store.files(
+                    "workspace/work", "story.md", tolerate_errors=True)
                     if re.fullmatch(r"u[0-9]+", path.parent.name)]
         story_id = self.allocate("stories", "u", existing)
-        path = self.directory("backlog") / story_id
-        path.mkdir(mode=0o700, parents=True, exist_ok=False)
-        (path / "tasks").mkdir(mode=0o700)
+        path = self.store.path(self.directory("backlog"), story_id)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         meta = {"id": story_id, "title": title, "scope": scope, "done_when": done_when}
-        self.write_metadata(path / "story.md", meta, f"# {title}\n\n## Completion condition\n\n{done_when}")
-        self.store.write(path / "log.md", "# Work log\n")
+        with TemporaryDirectory(prefix=".story-", dir=path.parent) as temp:
+            staged = Path(temp) / story_id
+            (staged / "tasks").mkdir(mode=0o700, parents=True)
+            self.write_metadata(staged / "story.md", meta, f"# {title}\n\n## Completion condition\n\n{done_when}")
+            self.store.write(staged / "log.md", "# Work log\n")
+            if path.exists():
+                raise WaystoneError("Destination already contains the story")
+            staged.rename(path)
+            sync_directory(path.parent)
         return self.show(story_id)
 
     def show(self, story_id):
@@ -108,7 +117,12 @@ class Work:
             for path in sorted(directory.iterdir()):
                 if not re.fullmatch(r"u[0-9]+", path.name):
                     continue
-                story = self.get(path.name)
+                try:
+                    story = self.get(path.name)
+                    validate_scope(story.metadata["scope"])
+                except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
+                    self.store.report(path, error)
+                    continue
                 if story.metadata["scope"] in resolution.allowed:
                     result.append({**story.metadata, "state": story.state})
         return result

@@ -21,6 +21,7 @@ def parser():
         recall.add_argument(argument)
         recall.add_argument("--context-json", default="{}")
         recall.add_argument("--history", action="store_true")
+    commands.add_parser("route").add_argument("--context-json", default="{}")
     staged = commands.add_parser("import-payload")
     staged.add_argument("path")
     staged.add_argument("--confirm", action="append", default=[])
@@ -100,6 +101,8 @@ def recall(args, knowledge, catalog, work):
         return scope.question()
     if args.command == "search":
         return knowledge.search(args.query, scope, args.history)
+    if args.command == "route":
+        return {"scope": scope.scope, "markdown": knowledge.routes(scope.allowed)}
     return knowledge.show(args.record_id, scope, args.history)
 
 
@@ -111,7 +114,8 @@ def run(args, store):
     if knowledge.resume_scope_change():
         learning.history.groups()
         knowledge.route()
-    if args.command in {"search", "show"}:
+    knowledge.ensure_shared_routes()
+    if args.command in {"search", "show", "route"}:
         return recall(args, knowledge, catalog, work)
     if args.command == "capture":
         value = json.load(sys.stdin)
@@ -128,6 +132,7 @@ def run(args, store):
         scope = validate_scope(args.scope)
         if scope.startswith("projects/") and scope.split("/", 1)[1] not in catalog.projects:
             raise WaystoneError("The target project is not in the project catalog")
+        learning.finish_earlier_publication(args.record_id)
         result = knowledge.rescope(args.record_id, scope)
         learning.history.groups()
         knowledge.route()
@@ -172,18 +177,24 @@ def stories(args, catalog, work):
 
 
 def maintain(store, knowledge, learning, work):
-    work.resume_moves()
+    try:
+        work.resume_moves()
+    except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
+        store.report(store.root / "store/state/story-move.json", error)
     Forget(store, knowledge, learning.history, learning).purge()
     results = learning.process()
     results["compacted"] = learning.history.compact()
     knowledge.route()
     if knowledge.index_state() != "current":
         knowledge.restore_index()
+    if store.issues:
+        results["issues"] = store.issues
     return results
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    store = None
     try:
         store = Store(args.root or default_root())
         with store.lock():
@@ -193,3 +204,7 @@ def main(argv=None):
     except (WaystoneError, ValueError, TypeError, KeyError, OSError, sqlite3.Error) as error:
         print(f"waystone: {error}", file=sys.stderr)
         return 1
+    finally:
+        if store is not None:
+            for issue in store.issues:
+                print(f"waystone: skipped {issue['path']} ({issue['error']})", file=sys.stderr)

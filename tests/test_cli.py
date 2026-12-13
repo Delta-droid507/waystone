@@ -124,7 +124,7 @@ roots = ["/example/cedar"]
         record_id = self.approve(event_id)["record_id"]
         record_path = self.root / self.cli("show", record_id)["path"]
         old_contents = record_path.read_text()
-        self.capture("More exports", "Check the same export.")
+        self.capture("More exports", "Check the same export.", record_id=record_id)
         forgotten = self.cli("forget", record_id)
         self.assertEqual(forgotten["status"], "forgotten")
         self.assertNotIn("Verify", Path(path).read_text())
@@ -291,3 +291,170 @@ roots = ["/example/cedar"]
         self.cli("show", record_id, success=False)
         cedar = '{"workspace":"/example/cedar"}'
         self.assertEqual(self.cli("show", record_id, "--context-json", cedar)["id"], record_id)
+
+    def test_interrupted_rejection_remains_final(self):
+        event = self.capture()
+        revision = self.cli("review", "show", event)["revision"]
+        queue = self.root / "store/queue" / f"{event}.json"
+        before_unlink = queue.read_bytes()
+        self.cli("review", "reject", event)
+        queue.write_bytes(before_unlink)
+        self.assertEqual(self.cli("review", "list"), [])
+        self.cli("review", "approve", event, "--revision", revision, success=False)
+        self.assertEqual(self.cli("search", "filenames"), [])
+
+    def test_a_later_correction_waits_for_interrupted_publication(self):
+        record = self.approve(self.capture())["record_id"]
+        earlier = self.capture(lesson="Check zip names.", record_id=record, sources=["codex:zip"])
+        revision = self.cli("review", "show", earlier)["revision"]
+        obstruction = self.root / "store/state/search.rebuild.sqlite3"
+        obstruction.mkdir()
+        self.cli("review", "approve", earlier, "--revision", revision, success=False)
+        self.cli("capture", data={
+            "title": "Portable exports", "lesson": "Check signed files.", "sources": ["codex:signed"],
+            "scope": "development", "record_id": record,
+        }, success=False)
+        obstruction.rmdir()
+        later = self.capture(lesson="Check signed files.", record_id=record, sources=["codex:signed"])
+        outcome = self.approve(later)
+        self.assertEqual(outcome["status"], "published")
+        self.assertEqual(self.cli("process-queue")["processed"], [])
+        self.assertEqual(self.cli("show", record)["body"], "Check signed files.")
+
+    def test_project_quotes_routes_and_reimport_remain_scoped(self):
+        self.catalog()
+        path = self.stage([{
+            "id": "scope-demo", "title": "Private archive workflow", "lesson": "Confirm the release tag.",
+            "context": {"workspace": "/example/orchid/release"}, "sources": ["example:1"],
+        }])
+        imported = self.cli("import-payload", path)["entries"][0]
+        self.approve(imported["event_id"])
+        request = json.dumps({"request": "Find the wording of the sample 'project Orchid'."})
+        self.assertEqual(self.cli("search", "workflow", "--context-json", request), [])
+        global_routes = (self.root / "store/knowledge/routes.md").read_text()
+        self.assertNotIn("Private archive workflow", global_routes)
+        self.assertNotIn("orchid", global_routes.lower())
+        scoped_routes = self.cli("route", "--context-json", '{"workspace":"/example/orchid"}')
+        self.assertIn("Private archive workflow", scoped_routes["markdown"])
+        catalog = self.root / "workspace/projects.toml"
+        catalog.write_text(catalog.read_text().replace('roots = ["/example/orchid"]', 'roots = []')
+                           .replace('roots = ["/example/cedar"]', 'roots = ["/example/orchid", "/example/cedar"]'))
+        renamed = Path(path).with_name("copied.json")
+        renamed.write_bytes(Path(path).read_bytes())
+        result = self.cli("import-payload", str(renamed))["entries"][0]
+        self.assertEqual((result["status"], result["scope"]), ("duplicate", "projects/orchid"))
+
+    def test_forget_from_an_old_version_revokes_intermediate_copies_only(self):
+        record = self.approve(self.capture("Versions", "Export alpha version.", sources=["example:alpha"]))["record_id"]
+        independent = self.approve(self.capture("Printer settings", "Use tray two.", sources=["example:charlie"]))["record_id"]
+        for edition in ("bravo", "charlie", "delta"):
+            self.approve(self.capture("Versions", f"Export {edition} version.",
+                                      record_id=record, sources=[f"example:{edition}"]))
+        related = self.capture("Versions", "Export marked version.", record_id=record, sources=["example:marked"])
+        queue = self.root / "store/queue" / f"{related}.json"
+        snapshot = queue.read_bytes()
+        path = Path(self.stage([{
+            "id": "old-copy", "title": "Versions", "lesson": "Export charlie version.",
+            "scope": "development", "sources": ["  example:charlie  "],
+        }]))
+        first_history = self.cli("search", "alpha", "--history")[0]["id"]
+        self.cli("forget", first_history)
+        self.assertEqual(json.loads(path.read_text())["entries"], [])
+        self.assertEqual(self.cli("show", independent)["body"], "Use tray two.")
+        queue.write_bytes(snapshot)
+        self.assertNotIn(related, [entry["event_id"] for entry in self.cli("review", "list")])
+        self.cli("review", "show", related, success=False)
+        self.assertEqual(self.cli("capture", data={
+            "title": "Versions", "lesson": "Export charlie version.", "scope": "development",
+            "sources": ["example:charlie"],
+        })["status"], "revoked")
+
+    def test_forget_keeps_unrelated_monthly_history_and_future_members(self):
+        def old_review(label):
+            event = self.capture(label, f"Summary of {label}.", kind="after_action", sources=[f"example:{label}"])
+            record = self.approve(event)["record_id"]
+            found = self.cli("show", record, "--history")
+            path = self.root / found["path"]
+            path.write_text(path.read_text().replace(found["confirmed_on"], "2025-01-15"))
+            return record
+
+        first = old_review("First task")
+        second = old_review("Second task")
+        self.cli("process-queue")
+        forgotten_id = self.cli("show", first, "--history")["id"]
+        monthly_path = self.root / self.cli("show", first, "--history")["path"]
+        archived = monthly_path.read_bytes()
+        self.cli("forget", first)
+        self.assertEqual(self.cli("show", second, "--history")["tier"], "monthly")
+        self.cli("show", first, "--history", success=False)
+        monthly_path.write_bytes(archived)
+        self.assertNotIn("First task", self.cli("show", second, "--history")["body"])
+        self.cli("forget", forgotten_id)
+        third = old_review("Third task")
+        self.cli("process-queue")
+        self.assertEqual(self.cli("show", third, "--history")["tier"], "monthly")
+
+    def test_unrelated_bad_files_do_not_block_verified_cleanup_or_work(self):
+        record = self.approve(self.capture())["record_id"]
+        path = Path(self.stage([{
+            "id": "duplicate", "title": "Portable exports", "lesson": "Verify exported filenames.",
+            "sources": ["codex:example#message-1"],
+        }], name="z-affected.json"))
+        malformed = path.with_name("a-unrelated.json")
+        malformed.write_text("{")
+        result = self.cli("forget", record)
+        self.assertEqual(result["status"], "cleanup_incomplete")
+        self.assertTrue(any("a-unrelated.json" in warning["path"] for warning in result["issues"]))
+        self.assertEqual(json.loads(path.read_text())["entries"], [])
+        story = self.cli("story", "add", "Verify a new export", "--done-when", "The test export opens.")
+        (self.root / "workspace/work/backlog/u999").mkdir()
+        self.assertEqual(self.cli("story", "list")[0]["id"], story["id"])
+        orphan = self.root / "store/knowledge/topics/projects/unrelated/bad.md"
+        orphan.parent.mkdir(parents=True)
+        orphan.write_text("# An unfinished edit")
+        self.assertEqual(self.cli("search", "filenames"), [])
+
+    def test_existing_unscoped_router_is_replaced_on_first_recall(self):
+        self.catalog()
+        self.approve(self.capture("Private Cedar checklist", "Verify staged release builds.",
+                                  scope="projects/cedar", context={"workspace": "/example/cedar"}))
+        router = self.root / "store/knowledge/routes.md"
+        router.write_text("# Knowledge\n\n## Projects/Cedar\n\n- Private Cedar checklist\n")
+        self.cli("search", "checklist")
+        self.assertNotIn("Private Cedar checklist", router.read_text())
+        router.write_bytes(b"\xff")
+        self.assertIn("scope", self.cli("route"))
+        self.assertTrue(router.read_text().startswith("<!-- waystone shared routes -->"))
+
+    def test_compaction_preserves_unreadable_month_and_keeps_other_history(self):
+        def old_review(label, scope):
+            event = self.capture(label, f"Summary of {label}.", kind="after_action",
+                                 scope=scope, sources=[f"example:{label}"])
+            record = self.approve(event)["record_id"]
+            found = self.cli("show", record, "--history")
+            path = self.root / found["path"]
+            path.write_text(path.read_text().replace(found["confirmed_on"], "2025-01-15"))
+            return record
+
+        affected = old_review("Development task", "development")
+        independent = old_review("Personal task", "personal")
+        monthly = self.root / "store/knowledge/history/monthly/development/2025-01.md"
+        monthly.parent.mkdir(parents=True)
+        monthly.write_text("# Damaged month")
+        self.cli("process-queue")
+        self.assertEqual(monthly.read_text(), "# Damaged month")
+        self.assertEqual(self.cli("show", affected, "--history")["tier"], "recent")
+        self.assertEqual(self.cli("show", independent, "--history")["tier"], "monthly")
+
+    def test_initial_publication_must_finish_before_a_correction_is_captured(self):
+        event = self.capture()
+        revision = self.cli("review", "show", event)["revision"]
+        obstruction = self.root / "store/state/search.rebuild.sqlite3"
+        obstruction.mkdir()
+        self.cli("review", "approve", event, "--revision", revision, success=False)
+        record = self.cli("search", "filenames")[0]["id"]
+        self.cli("capture", data={
+            "title": "Portable exports", "lesson": "Check the archive.", "scope": "development",
+            "record_id": record, "sources": ["example:correction"],
+        }, success=False)
+        self.assertEqual(self.cli("status")["pending_publications"], 1)

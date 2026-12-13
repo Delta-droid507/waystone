@@ -7,7 +7,7 @@ The longer you work on a project, the more you learn about it. A new agent sessi
 ## Why choose Waystone?
 
 - **Carry decisions forward.** Recall why a deployment step changed or how a tricky bug was diagnosed, with a source and confirmation date.
-- **Bring the right context into each project.** Waystone uses the request and workspace to infer the project and asks when the evidence is ambiguous.
+- **Bring the right context into each project.** Waystone uses the request and workspace to infer the project and asks when the evidence is ambiguous. Use `waystone route` with request context to discover the topics available to that task.
 - **Choose what your agents remember.** Inspect proposals, approve useful lessons, and correct them as your work changes.
 - **Keep your memory local.** Records live in Markdown. SQLite ranks search results and can rebuild its index from those records.
 

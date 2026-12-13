@@ -1,8 +1,8 @@
 from datetime import date, timedelta
 from itertools import groupby
 
-from .knowledge import Record, record_directory
-from .store import fingerprint, identifier, now
+from .knowledge import Record, copy_keys, monthly_record, read_record, record_directory
+from .store import WaystoneError, fingerprint, identifier, now
 
 
 class History:
@@ -24,6 +24,9 @@ class History:
             "record_ids": [previous.id], "sources": references, "group": "changes",
             "event_id": candidate["event_id"],
             "time_sensitive": previous.metadata.get("time_sensitive", False) or candidate.get("time_sensitive", False),
+            "copy_ids": sorted(previous.copy_ids | copy_keys(
+                candidate["title"], candidate["lesson"], candidate["sources"]
+            )),
         }
         body = (
             f"{previous.body}\n\n"
@@ -44,6 +47,7 @@ class History:
             "title": record.title, "sources": record.metadata["sources"],
             "group": record.metadata.get("group", "reviews"),
             "time_sensitive": record.metadata.get("time_sensitive", False),
+            "copy_ids": sorted(record.copy_ids),
             "summary": body if len(body) <= 320 else body[:317].rstrip() + "…",
         }
 
@@ -54,36 +58,31 @@ class History:
     def compact(self):
         records = self.knowledge.all_records()
         cutoff = now().date() - timedelta(days=30)
+        revocations = self.knowledge.revocations()
+        compacted = 0
         expired = sorted((record for record in records.values() if record.metadata["tier"] == "recent"
                           and date.fromisoformat(record.metadata["confirmed_on"]) < cutoff), key=self.month_key)
         for (scope, month), group in groupby(expired, key=self.month_key):
             events = list(group)
             summary_id = "h-" + fingerprint(["month", month, scope])[:32]
             path = record_directory(self.store, scope, "monthly") / f"{month}.md"
-            previous = records.get(summary_id)
+            try:
+                previous = read_record(self.store, path, "monthly") if path.exists() else None
+                if previous is not None:
+                    if previous.id != summary_id:
+                        raise WaystoneError("Existing monthly summary has a different ID")
+                    previous = self.knowledge.visible(previous, revocations)
+            except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
+                self.store.report(path, error)
+                continue
             members = {member["id"]: member for member in previous.metadata.get("members", [])} if previous else {}
             members.update({record.id: self.member(record) for record in events})
-            self.write_month(path, summary_id, scope, month, list(members.values()))
+            self.knowledge.put(monthly_record(path, summary_id, scope, list(members.values())))
             for event in events:
                 self.store.remove(event.path)
+            compacted += len(events)
         self.groups()
-        return len(expired)
-
-    def write_month(self, path, summary_id, scope, month, members):
-        members.sort(key=lambda member: (member["date"], member["id"]))
-        metadata = {
-            "id": summary_id, "scope": scope, "confirmed_on": members[-1]["date"],
-            "status": "current", "tier": "monthly", "members": members,
-            "time_sensitive": any(member.get("time_sensitive", False) for member in members),
-            "sources": sorted({source for member in members for source in member["sources"]}),
-            "record_ids": sorted({record_id for member in members for record_id in [member["id"], *member["record_ids"]]}),
-        }
-        body = "\n\n".join(
-            f"- {member['date']} · {member['status']} · `{member['id']}` · {member['title']}\n"
-            f"  {member['summary']}\n  Sources: {', '.join(member['sources'])}"
-            for member in members
-        )
-        self.knowledge.put(Record(metadata, f"History for {month}", body, path))
+        return compacted
 
     def groups(self):
         expected = set()
@@ -101,6 +100,6 @@ class History:
             links = [f"- **Read when** {item['title']} applies. Record `{item['id']}`."
                      for item in sorted(members.values(), key=lambda item: (item["date"], item["id"]))]
             self.store.write(path, f"# {name.title()}\n\n" + "\n".join(links) + "\n")
-        for path in self.store.files("store/knowledge/history/groups", "*.md"):
+        for path in self.store.files("store/knowledge/history/groups", "*.md", tolerate_errors=True):
             if path not in expected and path.name != "README.template.md":
                 self.store.remove(path)

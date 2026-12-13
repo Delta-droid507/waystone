@@ -51,6 +51,7 @@ def text_field(value, label, *, single_line=False):
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve(strict=True)
+        self.issues = []
         if not self.root.is_dir() or self.root.stat().st_uid != os.getuid():
             raise WaystoneError("The Waystone root must be a directory owned by the current user")
 
@@ -123,10 +124,20 @@ class Store:
             path.unlink()
             sync_directory(path.parent)
 
-    def files(self, directory, pattern):
+    def report(self, path, error):
+        issue = {"path": str(Path(path).relative_to(self.root)), "error": type(error).__name__}
+        if issue not in self.issues:
+            self.issues.append(issue)
+
+    def files(self, directory, pattern, *, tolerate_errors=False):
         directory = self.path(directory)
         for path in sorted(directory.rglob(pattern)):
-            yield self.path(path)
+            try:
+                yield self.path(path)
+            except (OSError, WaystoneError) as error:
+                if not tolerate_errors:
+                    raise
+                self.report(path, error)
 
 
 def sync_directory(path):
