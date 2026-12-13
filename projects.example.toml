@@ -1,0 +1,8 @@
+# Copy to projects.toml and adapt the example to your local workspace.
+# The local catalog is Git-ignored.
+
+[[projects]]
+id = "example-project"
+name = "Example Project"
+aliases = ["example"]
+roots = ["/path/to/example-project"]
