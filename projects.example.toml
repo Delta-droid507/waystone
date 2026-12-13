@@ -1,4 +1,4 @@
-# Copy to projects.toml and adapt the example to your local workspace.
+# Copy to workspace/projects.toml and adapt the example to your local workspace.
 # The local catalog is Git-ignored.
 
 [[projects]]
