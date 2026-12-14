@@ -4,11 +4,14 @@ Waystone gives local Codex sessions a shared, searchable record of verified less
 
 ## Waystone Efficiency Benchmarks (WSEB)
 
-Use these three benchmarks to judge whether a change makes Waystone more effective. Compare versions on the same sequence of tasks with the same model and starting knowledge. Report each result separately so trade-offs stay visible. Use subagents where they help improve WSEB results.
+WSEB has four pillars. Compare versions on the same sequence of tasks with the same model and starting knowledge. Report each pillar separately so trade-offs stay visible.
 
-1. **Token efficiency.** How many tokens does it take to complete a task to the same standard? Count input and output tokens across all agents, including retrieval, writing and retries.
-2. **How well the agent learns to help the user.** After the user explains a goal or corrects a misunderstanding, how often does the agent apply that lesson correctly in a later session without a reminder?
-3. **How well the agent helps the user understand gathered knowledge.** After the agent explains a finding, can the user describe it in their own words, identify the supporting evidence and explain what remains uncertain?
+1. **Retrieval efficiency.** How many tokens does `waystone_retrieval` use to find the relevant instructions, preferences and lessons and return the evidence the task needs?
+2. **Writing efficiency.** How many tokens does `waystone_writer` use to verify a finding and correctly decide whether to save a new lesson, update an existing one, request review or skip it?
+3. **How well the agent learns to help the user.** After the user explains a goal or corrects a misunderstanding, how often does the agent apply that lesson correctly in a later session without a reminder?
+4. **How well the agent helps the user understand gathered knowledge.** After the agent explains a finding, can the user describe it in their own words, identify the supporting evidence and explain what remains uncertain?
+
+Also compare total input and output tokens across all agents, including retries, at the same task quality. This catches work that shifts from one agent to another.
 
 See [how to run the benchmarks](docs/product/wseb.md) and compare the results.
 

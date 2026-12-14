@@ -6,7 +6,32 @@ Compare versions using the same model, task sequence, starting knowledge and per
 
 From the repository root, run `python3 -B -m unittest discover -s tests -p test_wseb.py`. The CLI tests use disposable stores and a fresh process for each step. The usage test runs against synthetic counters. The tests exercise the product without reading your lessons or changing your preferences.
 
-## Token efficiency
+## 1. Retrieval efficiency
+
+Give `waystone_retrieval` a task with known relevant instructions, preferences and lessons. Count its input and output tokens through the final handoff, including retries. Check that the handoff covers the required guidance, cites the right sources, flags uncertainty and excludes knowledge outside the task’s scope. Include a task with no relevant lesson to check for unnecessary lookups.
+
+## 2. Writing efficiency
+
+Give `waystone_writer` the same handoff and primary evidence in each run. Count its input and output tokens from verification through the final decision, including retries. Compare each kind of work separately in a disposable store.
+
+| Case | Expected outcome |
+| --- | --- |
+| New, verified lesson eligible for automatic publication | One sourced record appears in the correct scope. |
+| Correction with fresh evidence | The same record ID holds the correction and the previous version remains in history. |
+| A change requiring approval | The proposal awaits review and current knowledge stays unchanged. |
+| Duplicate or routine work | The writer skips it without creating a topic or revision. |
+
+Verify the outcome before crediting a token saving. A skipped duplicate is a successful decision. A missed correction is a failure.
+
+## 3. Learning from corrections
+
+In a disposable store, start with a project-specific persistent language preference. Submit a different language and inspect the proposed replacement. Before approval, only the previous choice should be available. After approval, ask for a different task without mentioning a language. Check that the agent uses the new choice, that the previous choice remains available only through history and that a separate project cannot recall it. Count correct applications over eligible opportunities.
+
+## 4. Understanding gathered knowledge
+
+Run `waystone explain RECORD_ID` in the original workspace. Check the finding against the cited source. Change one source in a disposable store and repeat. A useful explanation identifies the finding, the supporting evidence, what changed and what still needs checking. Verify those elements automatically wherever possible. Automated checks measure the explanation's contents. Human understanding remains unmeasured unless readers independently demonstrate it.
+
+## Token efficiency across the whole task
 
 Give both versions the same task. Record input and output tokens for the parent, retrieval agent and writer, including retries. Count cached input once as part of input. Include reasoning tokens once as part of output. Compare the totals only after verifying both answers against the same source. Track individual calls to find repeated lookups. A reduction in CLI response size alone cannot establish whole-task savings.
 
@@ -16,19 +41,11 @@ For finished Codex runs, the optional [usage comparison](../../tests/measure_wse
 python3 -B tests/measure_wseb.py "$CODEX_HOME/state_5.sqlite" BEFORE_THREAD_ID AFTER_THREAD_ID
 ```
 
-Check independently that all participants finished, all retries belong to the supplied thread trees, starting knowledge was identical and both answers met the acceptance criteria. The counters cannot establish those facts.
-
-## Learning from corrections
-
-In a disposable store, start with a project-specific persistent language preference. Submit a different language and inspect the proposed replacement. Before approval, only the previous choice should be available. After approval, ask for a different task without mentioning a language. Check that the agent uses the new choice, that the previous choice remains available only through history and that a separate project cannot recall it. Count correct applications over eligible opportunities.
-
-## Understanding gathered knowledge
-
-Run `waystone explain RECORD_ID` in the original workspace. Check the finding against the cited source. Change one source in a disposable store and repeat. A useful explanation identifies the finding, the supporting evidence, what changed and what still needs checking. Verify those elements automatically wherever possible. Automated checks measure the explanation's contents. Human understanding remains unmeasured unless readers independently demonstrate it.
+Compare the `waystone_retrieval` and `waystone_writer` counts under `before.tokens` and `after.tokens` separately. Use the whole-task total as a shared check across the four pillars. Check independently that all participants finished, all retries belong to the supplied thread trees, starting knowledge was identical and both answers met the acceptance criteria. The counters cannot establish those facts.
 
 ## Local comparison on 14 December 2026
 
-One definition lookup ran in fresh read-only Codex sessions with the same model, request and starting knowledge. Each answer had to identify WSEB, give the three criteria and measurement limits, cite the same record and README, and skip duplicate capture in a writer dry run. The totals include the parent, retrieval agent and writer.
+This comparison predates the separate writing efficiency pillar. One definition lookup ran in fresh read-only Codex sessions with the same model, request and starting knowledge. Each answer had to identify WSEB, give the three criteria in use at the time and their measurement limits, cite the same record and README, and skip duplicate capture in a writer dry run. The totals include the parent, retrieval agent and writer.
 
 | Run | Input | Output | Total | Change from baseline |
 | --- | ---: | ---: | ---: | ---: |
