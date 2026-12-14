@@ -2,6 +2,14 @@
 
 Waystone gives local Codex sessions a shared, searchable record of verified lessons. Two dedicated agents handle scoped retrieval and writing. Markdown holds the knowledge, SQLite FTS5 ranks results and a user timer recovers interrupted publications.
 
+## Waystone efficiency benchmarks (wayeb)
+
+Use these three benchmarks to judge whether a change makes Waystone more effective. Compare versions on the same sequence of tasks with the same model and starting knowledge. Report each result separately so trade-offs stay visible.
+
+1. **Token efficiency.** How many tokens does it take to complete a task to the same standard? Count input and output tokens across all agents, including retrieval, writing and retries.
+2. **How well the agent learns to help the user.** After the user explains a goal or corrects a misunderstanding, how often does the agent apply that lesson correctly in a later session without a reminder?
+3. **How well the agent helps the user understand gathered knowledge.** After the agent explains a finding, can the user describe it in their own words, identify the supporting evidence and explain what remains uncertain?
+
 ## Install
 
 Use Linux with Python 3.11 or later and SQLite FTS5. Run these commands from the repository root.
