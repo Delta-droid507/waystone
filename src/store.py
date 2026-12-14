@@ -74,7 +74,7 @@ class Store:
 
     def initialize(self):
         self.root.chmod(0o700)
-        for directory in ("workspace/work", "workspace/imports", "store/screenshots",
+        for directory in ("workspace/imports", "store/screenshots",
                           "store/knowledge", "store/queue", "store/state"):
             self.path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
 

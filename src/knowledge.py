@@ -11,18 +11,19 @@ from .store import WaystoneError, fingerprint, identifier, iso_date, sync_direct
 
 STATUSES = frozenset({"current", "superseded", "retired"})
 MARKER = "<!-- waystone "
-SHARED_ROUTES_MARKER = "<!-- waystone shared routes -->"
-SCHEMA = """
+INDEX_VERSION = 2
+SCHEMA = f"""
+PRAGMA user_version = {INDEX_VERSION};
 CREATE TABLE memory_records (
     record_id TEXT NOT NULL UNIQUE,
     scope TEXT NOT NULL,
     status TEXT NOT NULL,
     tier TEXT NOT NULL,
-    source_path TEXT NOT NULL,
-    confirmed_on TEXT NOT NULL,
+    kind TEXT NOT NULL,
     revision TEXT NOT NULL
 );
 CREATE VIRTUAL TABLE memory_fts USING fts5(title, body, tokenize='unicode61');
+CREATE VIRTUAL TABLE memory_stemmed USING fts5(title, body, tokenize='porter unicode61');
 """
 
 
@@ -297,12 +298,13 @@ class Knowledge:
         for record in records.values():
             meta = record.metadata
             cursor = connection.execute(
-                "INSERT INTO memory_records VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (record.id, meta["scope"], meta["status"], meta["tier"], str(record.path),
-                 meta["confirmed_on"], record.revision),
+                "INSERT INTO memory_records VALUES (?, ?, ?, ?, ?, ?)",
+                (record.id, meta["scope"], meta["status"], meta["tier"], meta.get("kind", "lesson"),
+                 record.revision),
             )
-            connection.execute("INSERT INTO memory_fts(rowid, title, body) VALUES (?, ?, ?)",
-                               (cursor.lastrowid, record.title, record.body))
+            for table in ("memory_fts", "memory_stemmed"):
+                connection.execute(f"INSERT INTO {table}(rowid, title, body) VALUES (?, ?, ?)",
+                                   (cursor.lastrowid, record.title, record.body))
 
     def index_state(self, records=None):
         records = self.all_records() if records is None else records
@@ -310,10 +312,16 @@ class Knowledge:
             return "missing"
         try:
             with closing(self._read_index()) as connection:
-                indexed = dict(connection.execute("SELECT record_id, revision FROM memory_records"))
+                return "current" if self._index_matches(connection, records) else "stale"
         except sqlite3.Error:
             return "unavailable"
-        return "current" if indexed == {record.id: record.revision for record in records.values()} else "stale"
+    @staticmethod
+    def _index_matches(connection, records):
+        version, = connection.execute("PRAGMA user_version").fetchone()
+        if version != INDEX_VERSION:
+            return False
+        indexed = dict(connection.execute("SELECT record_id, revision FROM memory_records"))
+        return indexed == {record.id: record.revision for record in records.values()}
 
     def _read_index(self):
         return sqlite3.connect(f"{self.index.as_uri()}?mode=ro", uri=True)
@@ -327,37 +335,48 @@ class Knowledge:
         expression = literal_expression(query)
         if not expression:
             return []
-        records = self.all_records()
-        if self.index_state(records) == "current":
+        return [record.response(self.store.root, excerpt=excerpt)
+                for record, excerpt in self.match([expression], resolution, self.all_records(), history=history)]
+
+    def match(self, expressions, resolution, records, *, history=False, stemmed=False):
+        if not expressions:
+            return []
+        if self.index.is_file():
             try:
                 with closing(self._read_index()) as connection:
-                    return self._matches(connection, expression, resolution, history, records)
+                    if self._index_matches(connection, records):
+                        return self._matches(connection, expressions, resolution, records, history, stemmed)
             except sqlite3.Error:
                 pass
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.executescript(SCHEMA)
             self._populate(connection, records)
-            return self._matches(connection, expression, resolution, history, records)
+            return self._matches(connection, expressions, resolution, records, history, stemmed)
 
-    def _matches(self, connection, expression, resolution, history, records):
+    def _matches(self, connection, expressions, resolution, records, history, stemmed):
         params = sorted(resolution.allowed)
         placeholders = ",".join("?" for _ in params)
+        table = "memory_stemmed" if stemmed else "memory_fts"
+        weights = ", 5, 1" if stemmed else ""
+        limit = 3 if stemmed else 5
         tier_filter = "" if history else "AND m.tier = 'current' AND m.status = 'current'"
-        rows = connection.execute(
-            f"""SELECT m.record_id, m.revision, snippet(memory_fts, -1, '[', ']', ' … ', 18)
-                FROM memory_fts JOIN memory_records m ON m.rowid = memory_fts.rowid
-                WHERE memory_fts MATCH ? AND m.scope IN ({placeholders}) {tier_filter}
-                ORDER BY bm25(memory_fts), m.record_id""",
-            [expression, *params],
-        )
-        result = []
-        for record_id, revision, excerpt in rows:
-            record = records.get(record_id)
-            if record and record.revision == revision and self.eligible(record, resolution, history):
-                result.append(record.response(self.store.root, excerpt=excerpt))
-                if len(result) == 5:
-                    break
-        return result
+        kind_filter = "AND m.kind NOT IN ('instruction', 'preference')" if stemmed else ""
+        query = f"""SELECT m.record_id, m.revision, snippet({table}, -1, '[', ']', ' … ', 18)
+                    FROM {table} JOIN memory_records m ON m.rowid = {table}.rowid
+                    WHERE {table} MATCH ? AND m.scope IN ({placeholders}) {tier_filter} {kind_filter}
+                    ORDER BY bm25({table}{weights}), m.record_id"""
+        for expression in expressions:
+            rows = connection.execute(query, [expression, *params])
+            result = []
+            for record_id, revision, excerpt in rows:
+                record = records.get(record_id)
+                if record and record.revision == revision and self.eligible(record, resolution, history):
+                    result.append((record, excerpt))
+                    if len(result) == limit:
+                        break
+            if result:
+                return result
+        return []
 
     def show(self, record_id, resolution, history):
         return self.get(record_id, resolution, history).response(self.store.root)
@@ -373,47 +392,70 @@ class Knowledge:
             raise WaystoneError("No eligible record with that ID")
         return record
 
-    def routes(self, allowed=SHARED_SCOPES):
-        current = [record for record in self.all_records().values()
-                   if record.metadata["tier"] == "current" and record.metadata["status"] == "current"
-                   and record.metadata["scope"] in allowed]
-        groups = [path for path in self.store.files("store/knowledge/history/groups", "*.md", tolerate_errors=True)
-                  if path.name != "README.template.md"]
-        group_root = self.store.path("store/knowledge/history/groups")
-        groups = [path for path in groups if str(path.parent.relative_to(group_root)) in allowed]
+    def routes(self, allowed=SHARED_SCOPES, *, group=None):
+        records = [record for record in self.all_records().values() if record.metadata["scope"] in allowed]
+        current = [record for record in records if record.metadata["tier"] == "current"
+                   and record.metadata["status"] == "current"]
+        history = {}
+        for record in records:
+            meta = record.metadata
+            if meta["tier"] == "current":
+                continue
+            members = meta["members"] if meta["tier"] == "monthly" else [{
+                "group": meta.get("group", "reviews"), "id": record.id, "title": record.title,
+                "date": meta["confirmed_on"],
+            }]
+            for member in members:
+                try:
+                    name = identifier(member["group"], "history group")
+                except (KeyError, WaystoneError) as error:
+                    self.store.report(record.path, error)
+                    continue
+                key = meta["scope"], name
+                history.setdefault(key, {})[member["id"]] = member
+
+        if group is not None:
+            identifier(group, "history group")
+            output = [f"# {group.title()}", ""]
+            for (scope, name), members in sorted(history.items()):
+                if name != group:
+                    continue
+                output.extend([f"## {scope.title()}", ""])
+                for member in sorted(members.values(), key=lambda item: (item["date"], item["id"])):
+                    output.append(f"- **Read when** {member['title']} applies. Record `{member['id']}`.")
+                output.append("")
+            return "\n".join(output)
+
         output = ["# Knowledge", "", "Open a record ID with `waystone show` and the relevant request context.", ""]
         scopes = sorted({record.metadata["scope"] for record in current}
-                        | {str(path.parent.relative_to(group_root)) for path in groups} | {"development"})
+                        | {scope for scope, _ in history} | {"development"})
         for scope in scopes:
             output.extend([f"## {scope.title()}", ""])
             for record in sorted(current, key=lambda item: (item.title, item.id)):
                 if record.metadata["scope"] == scope:
                     output.append(f"- **Read when** {record.title} applies. Record `{record.id}`.")
-            for path in groups:
-                if str(path.parent.relative_to(group_root)) == scope:
-                    output.append(f"- **Read when** looking for {path.stem} history. "
-                                  f"[Review group]({path.relative_to(self.store.path('store/knowledge'))}).")
+            for group_scope, name in sorted(history):
+                if group_scope == scope:
+                    output.append(f"- **Read when** looking for {name} history. "
+                                  f"Run `waystone route --group {name}` with the same context.")
             output.append("")
         return "\n".join(output)
 
-    def route(self):
-        markdown = self.routes()
-        self.store.write(self.store.path("store/knowledge", "routes.md"), f"{SHARED_ROUTES_MARKER}\n{markdown}")
-        legacy = self.store.path("store/knowledge", "README.md")
-        if legacy.is_file() and self.store.read(legacy).startswith(markdown.split("## ", 1)[0].rstrip()):
-            self.store.remove(legacy)
-
-    def ensure_shared_routes(self):
-        current = self.store.root / "store/knowledge/routes.md"
-        legacy = current.with_name("README.md")
+    def clear_legacy_views(self):
+        # Older versions wrote these derived views to the knowledge tree.
+        paths = [self.store.root / "store/knowledge/routes.md"]
+        paths.extend(path for path in self.store.files("store/knowledge/history/groups", "*.md",
+                                                       tolerate_errors=True)
+                     if path.name != "README.template.md")
+        legacy = self.store.root / "store/knowledge/README.md"
         try:
-            refresh = legacy.is_file() or (
-                current.exists() and not self.store.read(current).startswith(SHARED_ROUTES_MARKER)
-            )
-        except (OSError, WaystoneError, UnicodeError):
-            refresh = True
-        if refresh:
+            if legacy.is_file() and self.store.read(legacy).startswith(
+                    "# Knowledge\n\nOpen a record ID with `waystone show`"):
+                paths.append(legacy)
+        except (OSError, WaystoneError, UnicodeError) as error:
+            self.store.report(legacy, error)
+        for path in paths:
             try:
-                self.route()
-            except (OSError, WaystoneError, UnicodeError) as error:
-                self.store.report(current, error)
+                self.store.remove(path)
+            except (OSError, WaystoneError) as error:
+                self.store.report(path, error)

@@ -139,8 +139,7 @@ class Forget:
             self.store.write_json(self.knowledge.provenance_path(), {
                 key: value for key, value in provenance.items() if key not in ids
             })
-        self.history.groups()
-        self.knowledge.route()
+        self.knowledge.clear_legacy_views()
 
     def scrub_staging(self, marks):
         manifest_path = self.store.path("workspace/imports", "manifest.json")

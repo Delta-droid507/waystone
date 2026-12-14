@@ -17,8 +17,25 @@ class WaystoneCLI(unittest.TestCase):
         self.root = Path(directory.name)
 
     def cli(self, *args, data=None, success=True):
+        invocation = ["-m", "src"]
+        if getattr(self, "interrupt_publication", False):
+            invocation = ["-c", """
+from src.cli import main
+from src.learning import Learning
+from unittest.mock import patch
+
+finish = Learning.finish
+
+def interrupt(self, candidate, status, record_id=None):
+    if status == "published":
+        raise OSError("test interrupted before the publication receipt")
+    return finish(self, candidate, status, record_id)
+
+with patch.object(Learning, "finish", interrupt):
+    raise SystemExit(main())
+"""]
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "src", "--root", str(self.root), *args],
+            [sys.executable, "-B", *invocation, "--root", str(self.root), *args],
             cwd=self.root,
             env={**os.environ, "PYTHONPATH": str(REPOSITORY)},
             input=None if data is None else json.dumps(data),
@@ -118,6 +135,7 @@ roots = ["/example/cedar"]
 
     def test_direct_markdown_edit_is_recalled_without_using_a_stale_excerpt(self):
         record_id = self.approve(self.capture())["record_id"]
+        self.cli("rebuild")
         record_path = self.root / self.cli("show", record_id)["path"]
         record_path.write_text(record_path.read_text().replace("Verify exported filenames.", "Recheck Unicode names."))
         self.assertEqual(self.cli("search", "filenames"), [])
@@ -201,11 +219,10 @@ roots = ["/example/cedar"]
     def test_queue_processing_recovers_from_an_interrupted_publication(self):
         event_id = self.capture()
         revision = self.cli("review", "show", event_id)["revision"]
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         self.cli("review", "approve", event_id, "--revision", revision, success=False)
         self.assertEqual(self.cli("status")["pending_publications"], 1)
-        obstruction.rmdir()
+        self.interrupt_publication = False
         outcomes = self.cli("process-queue")["processed"]
         self.assertEqual([item["status"] for item in outcomes], ["published"])
         self.assertEqual(self.cli("process-queue")["processed"], [])
@@ -243,9 +260,11 @@ roots = ["/example/cedar"]
         review_id = self.approve(event)["record_id"]
         self.assertEqual(self.cli("search", "unexpected"), [])
         self.assertEqual(self.cli("show", review_id, "--history")["tier"], "recent")
-        group = self.root / "store/knowledge/history/groups/development/releases.md"
-        self.assertIn(review_id, group.read_text())
-        self.assertIn("releases.md", (knowledge / "routes.md").read_text())
+        self.assertIn(review_id, self.cli("route", "--group", "releases")["markdown"])
+        self.assertIn("route --group releases", self.cli("route")["markdown"])
+        self.assertFalse((knowledge / "history/groups").exists())
+        self.assertFalse((knowledge / "routes.md").exists())
+        self.cli("process-queue")
         self.assertFalse((knowledge / "README.md").exists())
 
     def test_project_name_as_the_subject_is_inferred_but_comparison_asks(self):
@@ -318,14 +337,13 @@ roots = ["/example/cedar"]
         record = self.approve(self.capture())["record_id"]
         earlier = self.capture(lesson="Check zip names.", record_id=record, sources=["codex:zip"])
         revision = self.cli("review", "show", earlier)["revision"]
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         self.cli("review", "approve", earlier, "--revision", revision, success=False)
         self.cli("capture", data={
             "title": "Portable exports", "lesson": "Check signed files.", "sources": ["codex:signed"],
             "scope": "development", "record_id": record,
         }, success=False)
-        obstruction.rmdir()
+        self.interrupt_publication = False
         later = self.capture(lesson="Check signed files.", record_id=record, sources=["codex:signed"])
         outcome = self.approve(later)
         self.assertEqual(outcome["status"], "published")
@@ -342,7 +360,7 @@ roots = ["/example/cedar"]
         self.approve(imported["event_id"])
         request = json.dumps({"request": "Find the wording of the sample 'project Orchid'."})
         self.assertEqual(self.cli("search", "workflow", "--context-json", request), [])
-        global_routes = (self.root / "store/knowledge/routes.md").read_text()
+        global_routes = self.cli("route", "--context-json", '{"scope":"general"}')["markdown"]
         self.assertNotIn("Private archive workflow", global_routes)
         self.assertNotIn("orchid", global_routes.lower())
         scoped_routes = self.cli("route", "--context-json", '{"workspace":"/example/orchid"}')
@@ -425,17 +443,18 @@ roots = ["/example/cedar"]
         orphan.write_text("# An unfinished edit")
         self.assertEqual(self.cli("search", "filenames"), [])
 
-    def test_existing_unscoped_router_is_replaced_on_first_recall(self):
+    def test_existing_unscoped_router_is_ignored_then_cleaned(self):
         self.catalog()
         self.approve(self.capture("Private Cedar checklist", "Verify staged release builds.",
                                   scope="projects/cedar", context={"workspace": "/example/cedar"}))
         router = self.root / "store/knowledge/routes.md"
         router.write_text("# Knowledge\n\n## Projects/Cedar\n\n- Private Cedar checklist\n")
-        self.cli("search", "checklist")
-        self.assertNotIn("Private Cedar checklist", router.read_text())
+        self.assertEqual(self.cli("search", "checklist"), [])
+        self.assertNotIn("Private Cedar checklist", self.cli("route")["markdown"])
         router.write_bytes(b"\xff")
         self.assertIn("scope", self.cli("route"))
-        self.assertTrue(router.read_text().startswith("<!-- waystone shared routes -->"))
+        self.cli("process-queue")
+        self.assertFalse(router.exists())
 
     def test_compaction_preserves_unreadable_month_and_keeps_other_history(self):
         def old_review(label, scope):
@@ -460,8 +479,7 @@ roots = ["/example/cedar"]
     def test_initial_publication_must_finish_before_a_correction_is_captured(self):
         event = self.capture()
         revision = self.cli("review", "show", event)["revision"]
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         self.cli("review", "approve", event, "--revision", revision, success=False)
         record = self.cli("search", "filenames")[0]["id"]
         self.cli("capture", data={

@@ -25,11 +25,12 @@ def usage(connection, thread_id):
             raise ValueError("Incomplete per-agent usage. Check session IDs and wait for completion.")
         models.add(model)
         counts["parent" if participant == thread_id else role or "other"] += tokens
-    if not {"parent", "waystone_writer", "waystone_retrieval"}.issubset(counts):
-        raise ValueError("The benchmark needs a parent, retrieval agent and writer.")
+    if not {"parent", "waystone_writer"}.issubset(counts):
+        raise ValueError("The benchmark needs a parent and independent writer.")
     if len(models) != 1:
         raise ValueError("Use the same model for all participants.")
-    return {"model": models.pop(), "tokens": dict(counts), "total": counts.total()}
+    return {"model": models.pop(), "tokens": dict(counts), "total": counts.total(),
+            "retrieval": "specialist_used" if "waystone_retrieval" in counts else "parent_only"}
 
 
 def compare(connection, before, after):

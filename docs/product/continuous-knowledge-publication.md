@@ -14,7 +14,7 @@ The CLI stopped finding Waystone after the architecture file moved into `docs/`.
 
 ## Dedicated agents and source layout
 
-Every normal Codex task starts with the dedicated `waystone_retrieval` agent, including simple lookups. The dedicated `waystone_writer` agent evaluates verified work and checks for missed lessons before the parent finishes. Pass the original scope context and primary evidence between these roles. Only the writer submits a given finding. Specialists must complete their own role without spawning another specialist. The background service never launches an agent. See [ADR 0002](../adr/0002-dedicated-agents.md).
+Every normal Codex task starts with direct checked recall. Use `waystone_retrieval` for ambiguous scope, conflicting evidence or reconciliation of several records. The dedicated `waystone_writer` agent evaluates verified work and checks for missed lessons before the parent finishes. Pass the original scope context and primary evidence between these roles. Only the writer submits a given finding. Specialists must complete their own role without spawning another specialist. The background service never launches an agent. See [ADR 0002](../adr/0002-dedicated-agents.md).
 
 Keep Python modules directly in `src/`. Keep the installed package name `waystone` and test the CLI from an unrelated workspace. Keep only directories in `docs/` and only one README at the repository root. Put technical material in [product](../../README.md#product-documentation) and dated decision records in [adr](../../README.md#architecture-decision-records). Provide a tested tutorial, operating instructions, CLI reference and an explanation of the architecture.
 

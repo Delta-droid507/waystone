@@ -3,7 +3,7 @@ from itertools import groupby
 
 from .knowledge import Record, copy_keys, monthly_record, read_record, record_directory
 from .policy import lesson_key
-from .store import WaystoneError, fingerprint, identifier, now
+from .store import WaystoneError, fingerprint, now
 
 
 class History:
@@ -84,25 +84,4 @@ class History:
             for event in events:
                 self.store.remove(event.path)
             compacted += len(events)
-        self.groups()
         return compacted
-
-    def groups(self):
-        expected = set()
-        groups = {}
-        for record in self.knowledge.all_records().values():
-            if record.metadata["tier"] == "current":
-                continue
-            members = record.metadata.get("members", []) if record.metadata["tier"] == "monthly" else [self.member(record)]
-            for member in members:
-                key = record.metadata["scope"], member["group"]
-                groups.setdefault(key, {})[member["id"]] = member
-        for (scope, name), members in sorted(groups.items()):
-            path = self.store.path("store/knowledge/history/groups", scope, f"{identifier(name, 'history group')}.md")
-            expected.add(path)
-            links = [f"- **Read when** {item['title']} applies. Record `{item['id']}`."
-                     for item in sorted(members.values(), key=lambda item: (item["date"], item["id"]))]
-            self.store.write(path, f"# {name.title()}\n\n" + "\n".join(links) + "\n")
-        for path in self.store.files("store/knowledge/history/groups", "*.md", tolerate_errors=True):
-            if path not in expected and path.name != "README.template.md":
-                self.store.remove(path)

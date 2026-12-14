@@ -116,14 +116,13 @@ class LivePublication(unittest.TestCase):
 
     def test_interruption_after_markdown_and_backoff(self):
         self.enable()
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         waiting = self.live()
         self.assertEqual(waiting["status"], "auto_pending_publication")
         state = self.cli("status")
         self.assertTrue(state["processing_failures"][waiting["event_id"]]["retry_at"])
         self.assertFalse(self.cli("process-queue", "--worker")["processed"])
-        obstruction.rmdir()
+        self.interrupt_publication = False
         self.cli("mode", "review-only")
         self.assertEqual(self.cli("process-queue")["processed"][0]["status"], "published")
         self.assertEqual(len(self.cli("search", "filenames", "--history")), 1)
@@ -262,13 +261,12 @@ class LivePublication(unittest.TestCase):
 
     def test_no_phantom_duplicate_after_partial_publication(self):
         self.enable()
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         waiting = self.live()
         second = self.live(2)
         self.assertNotEqual(second["status"], "published")
         self.assertEqual(self.cli("status")["recent_publications"], [])
-        obstruction.rmdir()
+        self.interrupt_publication = False
         self.cli("process-queue")
         self.assertEqual(self.live()["event_id"], waiting["event_id"])
         self.assertEqual(len(self.cli("search", "filenames")), 1)
@@ -309,8 +307,7 @@ class LivePublication(unittest.TestCase):
 
     def test_correction_waits_for_receipt_before_overwriting_markdown(self):
         self.enable()
-        obstruction = self.root / "store/state/search.rebuild.sqlite3"
-        obstruction.mkdir()
+        self.interrupt_publication = True
         waiting = self.live()
         first = self.cli("search", "filenames")[0]
         record = self.cli("show", first["id"])
@@ -318,7 +315,7 @@ class LivePublication(unittest.TestCase):
                                sources=["archive.py#sign"], lesson="Check signed names.")
         self.assertEqual(correction["status"], "queued")
         self.assertEqual(self.cli("show", record["id"])["event_id"], waiting["event_id"])
-        obstruction.rmdir()
+        self.interrupt_publication = False
         self.cli("process-queue")
         self.assertEqual(self.cli("show", record["id"])["event_id"], correction["event_id"])
 

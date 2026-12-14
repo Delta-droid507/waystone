@@ -600,9 +600,6 @@ class Learning:
                 and current.metadata["prior_status"] != current.metadata["status"]
                 and revision_for(candidate) == candidate["revision"]):
             self.nominate_transition(candidate, current)
-        self.history.groups()
-        self.knowledge.route()
-        self.knowledge.restore_index()
         candidate["record_revision"] = current.revision
         return self.finish(candidate, "published", record_id)
 

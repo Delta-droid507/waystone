@@ -193,3 +193,23 @@ class UsageComparison(unittest.TestCase):
         db.execute("DELETE FROM threads WHERE id = 'afterwaystone_writer'")
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             measure_wseb.usage(db, "after")
+
+    def test_direct_recall_is_part_of_parent_usage(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE threads(id, agent_role, model, tokens_used, first_user_message);
+            CREATE TABLE thread_spawn_edges(parent_thread_id, child_thread_id);
+            INSERT INTO threads VALUES ('before', NULL, 'model', 100, 'request'),
+                ('recall', 'waystone_retrieval', 'model', 40, ''),
+                ('before-writer', 'waystone_writer', 'model', 50, ''),
+                ('after', NULL, 'model', 120, 'request'),
+                ('after-writer', 'waystone_writer', 'model', 50, ''),
+                ('retry', 'waystone_writer', 'model', 5, '');
+            INSERT INTO thread_spawn_edges VALUES ('before', 'recall'), ('before', 'before-writer'),
+                ('after', 'after-writer'), ('after', 'retry');
+        """)
+        result = measure_wseb.compare(db, "before", "after")
+        self.assertEqual(result["after"]["tokens"], {"parent": 120, "waystone_writer": 55})
+        self.assertEqual(result["after"]["retrieval"], "parent_only")
+        self.assertEqual(result["after"]["total"], 175)

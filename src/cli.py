@@ -34,6 +34,8 @@ def parser():
             lookup.add_argument("query")
         if name in {"search", "show"}:
             lookup.add_argument("--history", action="store_true")
+        if name == "route":
+            lookup.add_argument("--group", help="Render one visible history group")
         if name in {"explain", "recall"}:
             lookup.add_argument("--check-sources", action=argparse.BooleanOptionalAction,
                                 default=name == "explain", help="Recheck published files from this workspace")
@@ -128,7 +130,7 @@ def lookup(args, knowledge, catalog, work, learning):
     if args.command == "search":
         return knowledge.search(args.query, scope, args.history)
     if args.command == "route":
-        return {"scope": scope.scope, "markdown": knowledge.routes(scope.allowed)}
+        return {"scope": scope.scope, "markdown": knowledge.routes(scope.allowed, group=args.group)}
     if args.command in {"recall", "explain"}:
         answer = Answer(learning.outcomes() if args.check_sources else None)
         if args.command == "explain":
@@ -174,9 +176,7 @@ def run(args, store):
             checkpoint(store, session, result["event_id"], "capture", result["status"])
         return result
     if knowledge.resume_scope_change():
-        learning.history.groups()
-        knowledge.route()
-    knowledge.ensure_shared_routes()
+        knowledge.clear_legacy_views()
     if args.command in LOOKUPS:
         return lookup(args, knowledge, catalog, work, learning)
     if args.command == "capture":
@@ -193,9 +193,7 @@ def run(args, store):
             raise WaystoneError("The target project is not in the project catalog")
         learning.finish_earlier_publication(args.record_id)
         result = knowledge.rescope(args.record_id, scope)
-        learning.history.groups()
-        knowledge.route()
-        knowledge.restore_index()
+        knowledge.clear_legacy_views()
         return result
     if args.command == "review":
         actions = {
@@ -250,15 +248,12 @@ def maintain(store, knowledge, learning, work, worker):
         work.resume_moves()
         Forget(store, knowledge, learning.history, learning).purge()
         results["compacted"] = learning.history.compact()
-        knowledge.route()
+        knowledge.clear_legacy_views()
         if knowledge.index_state() != "current":
             knowledge.restore_index()
         ops.update(maintenance=today)
     if store.issues:
         results["issues"] = store.issues
-    if any(row.get("reason") == "publication_failed" for row in results["processed"]):
-        if knowledge.index_state() != "current":
-            knowledge.restore_index()
     ops.update(last_successful_drain=iso_time(), consecutive_failures=0)
     return results
 

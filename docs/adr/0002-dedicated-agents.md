@@ -8,8 +8,10 @@ A delegated lookup can lose project context if it starts in a different workspac
 
 ## Decision
 
-Use two dedicated Codex agents for normal Waystone work. The parent assigns every lookup to `waystone_retrieval`. It returns scoped references and applicable guidance. The parent passes that handoff, the verified outcome and a stable event identifier to `waystone_writer`. This agent checks original evidence and submits the lesson once or returns a reason to skip. The parent retains responsibility for work logs and user decisions.
+The parent starts with direct checked recall using the original request and workspace. Delegate ambiguous scope, conflicting evidence, and reconciliation of several records to `waystone_retrieval`. Pass the checked result so the specialist can continue from it.
+
+Keep an independent `waystone_writer` assessment of every turn. Only the writer submits a given finding. Use the persistent display names **waystone recall** and **waystone writer**. The parent owns any work logs the user chooses to keep.
 
 ## Consequences
 
-Even a simple lookup incurs delegation overhead. Both agents inherit the host’s permissions. Their separation is an operating rule. The store independently checks eligibility, revocations and publication decisions. A host without agent support must surface that limitation.
+Routine lookup needs one CLI invocation and can use scoped results without a retrieval-agent round trip. The writer still assesses ordinary feedback independently. The store continues to enforce eligibility, revocations and publication decisions. See [the Codex workflow](../product/session-workflow.md).

@@ -14,7 +14,7 @@ Use the installed executable from the intended workspace. The examples below ass
    ```
 
 3. Install `waystone_retrieval.toml` and `waystone_writer.toml` in `$CODEX_HOME/agents/`. Install `hooks.json` in `$CODEX_HOME/`. Preserve existing hooks by merging event arrays if the file already exists. Open `/hooks` in Codex and review the command for each event before trusting it. Until trusted, the configured prompt, stop and interruption hooks can remain inactive. See [custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [hook configuration](https://learn.chatgpt.com/docs/hooks).
-4. Have the parent read the local routing instructions on each task. Assign every lookup to `waystone_retrieval` and every learning checkpoint to `waystone_writer`, passing the original workspace and work IDs. Use one stable source event ID per finding. A specialist completes its own role without spawning more agents.
+4. Follow the [Codex session workflow](session-workflow.md). Start with direct checked recall and delegate difficult cases to **waystone recall**. Give each independent assessment to **waystone writer**. Use one stable source event ID per finding.
 5. Install the two unit files in `~/.config/systemd/user/`. Check for existing definitions before replacing files. Then start the timer.
 
    ```sh

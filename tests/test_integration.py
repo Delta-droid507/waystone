@@ -12,9 +12,10 @@ class Integration(unittest.TestCase):
     def test_render_two_dedicated_roles_and_one_quiet_timer(self):
         files = self.cli("integration")
         self.assertEqual(len(files), 5)
-        for role in ("waystone_writer", "waystone_retrieval"):
+        for role, nickname in (("waystone_writer", "waystone writer"), ("waystone_retrieval", "waystone recall")):
             agent = tomllib.loads(files[role + ".toml"])
             self.assertEqual(agent["name"], role)
+            self.assertEqual(agent["nickname_candidates"], [nickname])
             self.assertIn(str(self.root), agent["developer_instructions"])
             self.assertIn("Do not delegate", agent["developer_instructions"])
         self.assertIn("capture", files["waystone_writer.toml"])
