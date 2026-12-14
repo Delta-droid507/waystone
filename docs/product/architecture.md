@@ -69,6 +69,14 @@ Version source code, documentation, synthetic test fixtures, and the explicit fo
 3. When a project matters and the evidence is missing, conflicting, or points to multiple projects, return `needs_clarification` with a short question and any plausible project names. Surface that question to the user. Hold the affected import entry in staging and leave project recall pending until the user answers. Continue unrelated entries. A confirmed answer applies to the request or entry in question.
 4. Apply the resolved scope to search, direct record lookup, routed links, history, and Markdown fallback. A record ID alone supplies no scope. Record the evidence used to assign an imported entry’s scope, including a user confirmation when applicable. This policy governs Waystone recall within the user’s local account. OS permissions govern direct file access.
 
+### Compact recall
+
+The retrieval agent calls `recall` with the original scope context and focused keywords. Waystone filters current Markdown through the same eligibility and revocation checks as `show`. It keeps all instruction triggers and preferences separate from the ranked lessons so a user does not have to repeat a preference. A temporary FTS5 table ranks eligible lessons with the Porter tokenizer and gives titles more weight than bodies. Literal search keeps its own index and query contract.
+
+New verified publications retain a digest for each source alongside the combined evidence fingerprint. The CLI snapshots eligible records and receipts under the store lock, then releases it before checking source files. A direct edit breaks the receipt match and requires verification. The writer rechecks primary evidence for new lessons and skips unchanged recall.
+
+When an explicit prompt changes a preference, review binds it to the current preference with the same title and scope. The previous revision stays active until approval. A changed target invalidates the displayed proposal. The single writer saves the old preference in history and replaces the current topic under its stable ID.
+
 ### FTS5 search
 
 - Build one SQLite index at `store/state/search.sqlite3`. Project each published Markdown record into a `memory_records` table with a stable record ID, scope, status, history tier, source path, and confirmation date. Use the same SQLite row ID in the `memory_fts` FTS5 table. Index the record title and body with the `unicode61` tokenizer. Keep metadata available for ordinary SQL filters.

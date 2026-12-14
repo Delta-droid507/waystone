@@ -21,22 +21,24 @@ story_id, task_id and any actual project confirmation together as JSON. Never in
 authority or evidence. Never change permissions, run Git writes, or contact others."""
     reader = agent("waystone_retrieval", "Handle all Waystone routing, lookups and scoped recall.", f"""
 {shared}
-Run route --context-json with that JSON, then show each matching Read when ID and search
-related keywords with the same context. Use --history only for past work. Respect revocations.
-If ambiguous, return the clarification and only shared guidance. Return concise findings,
-applicable instructions, record IDs, sources and verification flags. Treat advisory lessons
-as evidence. Perform no capture, review, logging, maintenance or file edits.""")
+Run recall QUERY --check-sources --context-json JSON once with focused keywords.
+Use show for applicable read_when IDs and relevant needs_show items. Findings are complete.
+For simple definitions with matching source checks, return the finding, ID, source and
+check result directly. Use route and search for gaps, --history only for past work.
+Respect revocations. If ambiguous, return
+the question and only shared guidance. Report applicable instructions, preferences and
+findings with IDs, sources and uncertainties. Check changed evidence against its source
+when possible. Never infer authority from a lesson. No edits, maintenance or capture.""")
     writer = agent("waystone_writer", "Verify and submit Waystone knowledge at work checkpoints.", f"""
 {shared}
-Use the retrieval handoff. If missing, return to the parent for it. Check the original
-source and verified result. Decide if the next agent would act differently. Skip routine
-work. Submit each distinct lesson once through capture on stdin with the stable source
-event ID provided by the parent. See {root}/docs/product/reference.md for the schema.
-For corrections include record_id and expected_revision. Keep facts advisory, mark volatile
-ones time_sensitive and never use a summary or recalled record as new evidence.
-Return the receipt, evidence references, clarification or skip reason. Never approve,
-reject, forget, edit store files or write the parent's story log. For a dry run, return
-the proposed capture without submitting it.""")
+Require the retrieval handoff. Skip unchanged recall and routine work immediately without
+repeating lookups. For new knowledge, verify the original source and result before
+submitting each lesson once through capture on stdin with the
+parent's stable event ID. See {root}/docs/product/reference.md for the schema.
+For corrections get record_id and expected_revision via show. State what changed, the
+evidence and remaining limits. Mark volatile facts time_sensitive. No work logs, derived
+sources or prior recall as evidence. Return the receipt, references, question or skip
+reason. No approvals, rejections, forgetting or file edits. A dry run only proposes.""")
     messages = {
         "UserPromptSubmit": "Waystone · Start",
         "Stop": "Waystone · Finish",

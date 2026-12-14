@@ -471,13 +471,34 @@ class Learning:
             copies=copy_keys(candidate["title"], candidate["lesson"], candidate["sources"]),
         )
 
+    @staticmethod
+    def preference_target(candidate, records):
+        """Only bind a prompt preference to an unambiguous topic for human review."""
+        if (candidate.get("record_id") or candidate.get("origin") != "prompt"
+                or candidate["kind"] != "preference"):
+            return None
+        matches = [r for r in records.values()
+                   if r.metadata["scope"] == candidate["scope"] and r.metadata["tier"] == "current"
+                   and r.metadata["status"] == "current" and r.metadata.get("kind") == "preference"
+                   and r.title.casefold() == candidate["title"].casefold()]
+        if len(matches) > 1:
+            raise WaystoneError("Multiple current preferences match. Resolve the conflicting topics first")
+        return matches[0] if matches else None
+
     def review_show(self, event_id):
         self.expire()
         self.queue_path(event_id)
         candidate = next((item for item in self.reviewable() if item["event_id"] == event_id), None)
         if candidate is None:
             raise WaystoneError("No candidate with that ID")
-        target = self.knowledge.all_records().get(candidate.get("record_id"))
+        records = self.knowledge.all_records()
+        target = records.get(candidate.get("record_id"))
+        if candidate["status"] == "pending":
+            preference = self.preference_target(candidate, records)
+            if preference:
+                target = preference
+                candidate["record_id"] = preference.id
+                self.return_for_review(candidate, target, "conflicting_evidence")
         if target and target.metadata["scope"] != candidate["scope"]:
             target = None
         if candidate["status"] == "pending" and candidate["revision"] != revision_for(candidate):
@@ -550,8 +571,13 @@ class Learning:
         if candidate["event_id"] in self.outcomes():
             return self.finish(candidate, "duplicate")
         record_id = candidate_record_id(candidate)
-        current = self.knowledge.all_records().get(record_id)
+        records = self.knowledge.all_records()
+        current = records.get(record_id)
         if current is None or current.metadata.get("event_id") != candidate["event_id"]:
+            preference = self.preference_target(candidate, records)
+            if preference:
+                candidate["record_id"] = preference.id
+                return self.return_for_review(candidate, preference, "conflicting_evidence")
             exception = self.revalidate(candidate, current)
             if exception:
                 return exception
@@ -608,6 +634,8 @@ class Learning:
                                                "story_id", "task_id", "group", "time_sensitive",
                                                "evidence_fingerprint", "decision_source", "reason",
                                                "policy_version", "decided_at", "observed_at", "prior_status") if key in candidate}
+        if candidate.get("quality") == "verified" and candidate.get("files"):
+            meta["source_digests"] = [file["digest"] for file in candidate["files"]]
         tier = "recent" if candidate["kind"] == "after_action" and not candidate.get("record_id") else "current"
         if "transition_record" in candidate:
             meta["record_ids"] = [candidate["transition_record"]]

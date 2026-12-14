@@ -11,21 +11,31 @@ from .operations import FAILURES, Operations
 from .knowledge import Knowledge
 from .learning import Learning
 from .privacy import Forget
+from .recall import Answer, recall
 from .scope import ProjectCatalog, validate_scope
 from .store import Store, WaystoneError, iso_time, now
 from .work import STATES, Work
+
+
+LOOKUPS = {"route", "recall", "explain", "search", "show"}
 
 
 def parser():
     command = argparse.ArgumentParser(prog="waystone")
     command.add_argument("--root", type=Path, help="Waystone directory for this invocation")
     commands = command.add_subparsers(dest="command", required=True)
-    for name, argument in (("search", "query"), ("show", "record_id")):
-        recall = commands.add_parser(name)
-        recall.add_argument(argument)
-        recall.add_argument("--context-json", default="{}")
-        recall.add_argument("--history", action="store_true")
-    commands.add_parser("route").add_argument("--context-json", default="{}")
+    for name in sorted(LOOKUPS):
+        lookup = commands.add_parser(name)
+        lookup.add_argument("--context-json", default="{}")
+        if name in {"show", "explain"}:
+            lookup.add_argument("record_id")
+        if name in {"search", "recall"}:
+            lookup.add_argument("query")
+        if name in {"search", "show"}:
+            lookup.add_argument("--history", action="store_true")
+        if name in {"explain", "recall"}:
+            lookup.add_argument("--check-sources", action=argparse.BooleanOptionalAction,
+                                default=name == "explain", help="Recheck published files from this workspace")
     staged = commands.add_parser("import-payload")
     staged.add_argument("path")
     staged.add_argument("--confirm", action="append", default=[])
@@ -98,22 +108,30 @@ def confirmations(options):
     return result
 
 
-def request_scope(args, catalog, work, request=None):
+def request_context(args, work, request=None):
     context = work.context(json.loads(args.context_json))
     context.setdefault("workspace", str(Path.cwd()))
     if request is not None:
         context.setdefault("request", request)
-    return catalog.resolve(context)
+    return context
 
 
-def recall(args, knowledge, catalog, work):
-    scope = request_scope(args, catalog, work, getattr(args, "query", None))
+def lookup(args, knowledge, catalog, work, learning):
+    context = request_context(args, work, getattr(args, "query", None))
+    scope = catalog.resolve(context)
     if scope.scope is None:
         return scope.question()
     if args.command == "search":
         return knowledge.search(args.query, scope, args.history)
     if args.command == "route":
         return {"scope": scope.scope, "markdown": knowledge.routes(scope.allowed)}
+    if args.command in {"recall", "explain"}:
+        answer = Answer(learning.outcomes() if args.check_sources else None)
+        if args.command == "explain":
+            answer.result = answer.describe(knowledge.get(args.record_id, scope, False), full=True)
+        else:
+            answer.result = recall(knowledge, scope, args.query, context, answer)
+        return answer
     return knowledge.show(args.record_id, scope, args.history)
 
 
@@ -150,8 +168,8 @@ def run(args, store):
         learning.history.groups()
         knowledge.route()
     knowledge.ensure_shared_routes()
-    if args.command in {"search", "show", "route"}:
-        return recall(args, knowledge, catalog, work)
+    if args.command in LOOKUPS:
+        return lookup(args, knowledge, catalog, work, learning)
     if args.command == "capture":
         return learning.capture(args.value)
     if args.command == "import-payload":
@@ -200,7 +218,7 @@ def stories(args, catalog, work):
         return work.show(args.story_id)
     if args.action == "move":
         return work.move(args.story_id, args.state)
-    scope = request_scope(args, catalog, work, getattr(args, "title", None))
+    scope = catalog.resolve(request_context(args, work, getattr(args, "title", None)))
     if scope.scope is None:
         return scope.question()
     if args.action == "add":
@@ -256,7 +274,7 @@ def main(argv=None):
     try:
         store = Store(args.root or default_root())
         prepare(args, store)
-        with store.lock(recall=args.command in {"route", "show", "search"},
+        with store.lock(recall=args.command in LOOKUPS,
                         skip_busy=getattr(args, "worker", False)) as acquired:
             if not acquired:
                 print(json.dumps({"status": "busy", "processed": []}))
@@ -267,6 +285,9 @@ def main(argv=None):
                 if args.command == "process-queue":
                     Operations(store).failed_drain(error)
                 raise
+        # Evidence I/O belongs outside the store lock.
+        if isinstance(result, Answer):
+            result = result.render(store.root, Path.cwd())
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (WaystoneError, ValueError, TypeError, KeyError, OSError, sqlite3.Error) as error:

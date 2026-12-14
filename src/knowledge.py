@@ -71,6 +71,7 @@ class Record:
 
     def response(self, root, *, excerpt=None):
         details = {**self.metadata, "title": self.title, "path": str(self.path.relative_to(root))}
+        details.pop("source_digests", None)
         if self.metadata.get("time_sensitive"):
             details["verification_required"] = True
         if excerpt is None:
@@ -359,6 +360,9 @@ class Knowledge:
         return result
 
     def show(self, record_id, resolution, history):
+        return self.get(record_id, resolution, history).response(self.store.root)
+
+    def get(self, record_id, resolution, history):
         record_id = identifier(record_id, "record ID")
         records = self.all_records()
         record = records.get(record_id)
@@ -367,7 +371,7 @@ class Knowledge:
                            if record_id in {member["id"] for member in candidate.metadata.get("members", [])}), None)
         if record is None or not self.eligible(record, resolution, history):
             raise WaystoneError("No eligible record with that ID")
-        return record.response(self.store.root)
+        return record
 
     def routes(self, allowed=SHARED_SCOPES):
         current = [record for record in self.all_records().values()

@@ -8,6 +8,8 @@ Uppercase arguments denote input values. STATE accepts `backlog`, `active` or `c
 
 | Command | Behavior |
 | --- | --- |
+| `waystone recall QUERY [--context-json JSON] [--check-sources]` | Return all eligible instruction triggers, current preferences, up to three ranked lessons and up to two additional lessons linked to the supplied work IDs. |
+| `waystone explain RECORD_ID [--context-json JSON] [--no-check-sources]` | Return one current finding with its sources, evidence check and limitations. |
 | `waystone search QUERY [--context-json JSON] [--history]` | Return ranked matches with record IDs, excerpts, and source references. Infer scope from the request context and ask for clarification when needed. |
 | `waystone show RECORD_ID [--context-json JSON] [--history]` | Return one eligible Markdown record using the same scope and history checks as search. |
 | `waystone route [--context-json JSON]` | Return the Markdown routes visible in the resolved scope. |
@@ -40,6 +42,16 @@ Uppercase arguments denote input values. STATE accepts `backlog`, `active` or `c
 | `waystone checkpoint` | Read a Codex hook payload from stdin. Return a JSON object. |
 
 Machine-readable responses go to standard output as JSON. Operational errors go to standard error with a nonzero exit status. A successful search with zero matches returns an empty result list. A `needs_clarification` response includes a question and any candidate project IDs. Search, show, and route take optional request context as JSON with the request text, workspace path, and story or task ID when known. After the user answers a clarification, pass the confirmed project ID in that request’s context. Waystone reports skipped files on standard error and continues with readable data. Forget returns `cleanup_incomplete` with the affected paths when it records the revocation but cannot verify that all physical copies were cleaned up.
+
+## Compact recall and evidence checks
+
+Run `waystone recall 'token efficiency' --check-sources` from the original workspace. Set `request` in the context when the keywords alone would omit project information. The agent integration supplies the original request. A scope conflict returns the usual clarification before any evidence check.
+
+- Open applicable `read_when` instruction IDs with `show`. Apply relevant preferences, including choices that the request does not repeat. The remaining lessons are advisory.
+- Recall considers the first 64 distinct terms after filtering common English filler words. It uses English stemming and prefers matches containing all terms. If there are none it ranks partial matches. Use `search` for literal phrases or history and `route` for the full catalog.
+- A finding includes its sources and confirmation date. If the body exceeds 800 characters or the references exceed 512 characters in total, `needs_show` replaces the body and sources. Open that record before using it. Use `show` for a correction's revision.
+- `explain` checks eligible published local sources by default. Relative paths resolve from the working directory. Use `--no-check-sources` for a stored view. A current publication receipt must match the topic revision before files are read. Checks use the same local ownership, size and literal anchor rules as capture. They run outside the store lock, run no source commands and return no file contents.
+- `checks` distinguishes a match, changed contents, a missing anchor and an unverified source. For older topics with a single combined fingerprint, `present` confirms readability and the anchor only. A mismatch cannot identify which of several original files changed. Check `evidence`, `verification_required` and `next_check` before using the finding. A matching file cannot prove the interpretation or establish that a time-sensitive finding is still true.
 
 ## One-time Codex app payload
 
