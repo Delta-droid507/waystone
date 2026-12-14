@@ -37,8 +37,15 @@ ones time_sensitive and never use a summary or recalled record as new evidence.
 Return the receipt, evidence references, clarification or skip reason. Never approve,
 reject, forget, edit store files or write the parent's story log. For a dry run, return
 the proposed capture without submitting it.""")
-    hooks = {kind: [{"hooks": [{"type": "command", "command": cli + " checkpoint", "timeout": 3}]}]
-             for kind in ("UserPromptSubmit", "Stop", "Interrupt")}
+    messages = {
+        "UserPromptSubmit": "Waystone · Start",
+        "Stop": "Waystone · Finish",
+        "Interrupt": "Waystone · Interrupt",
+    }
+    hooks = {}
+    for kind, message in messages.items():
+        handler = {"type": "command", "command": cli + " checkpoint", "timeout": 3, "statusMessage": message}
+        hooks[kind] = [{"hooks": [handler]}]
     return {"waystone_retrieval.toml": reader, "waystone_writer.toml": writer,
             "hooks.json": json.dumps({"hooks": hooks}, indent=2) + "\n",
             "waystone.service": f"""[Unit]

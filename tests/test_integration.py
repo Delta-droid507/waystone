@@ -20,7 +20,12 @@ class Integration(unittest.TestCase):
         self.assertIn("capture", files["waystone_writer.toml"])
         self.assertIn("show", files["waystone_retrieval.toml"])
         hooks = json.loads(files["hooks.json"])["hooks"]
-        self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "Interrupt"})
+        messages = {event: groups[0]["hooks"][0].get("statusMessage") for event, groups in hooks.items()}
+        self.assertEqual(messages, {
+            "UserPromptSubmit": "Waystone · Start",
+            "Stop": "Waystone · Finish",
+            "Interrupt": "Waystone · Interrupt",
+        })
         service = files["waystone.service"]
         self.assertIn(str(self.root / ".venv/bin/waystone"), service)
         self.assertIn("--root " + str(self.root) + " process-queue --worker", service)
