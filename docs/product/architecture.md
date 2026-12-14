@@ -6,7 +6,7 @@ Waystone keeps the knowledge a later task can use in Markdown. The queue holds w
 
 The parent sends the original request, workspace and known work IDs to `waystone_retrieval` at task start. This agent follows the router and returns scoped evidence, explicit instructions and any open scope question. At verified checkpoints and the end of the turn, `waystone_writer` checks the owning source, decides whether the next agent would act differently and submits distinct lessons through the CLI. The parent supplies a stable ID for each finding and owns the work log. Neither agent delegates again. See [the agent decision](../adr/0002-dedicated-agents.md).
 
-A prompt hook can recognize a small set of explicit persistent communication preferences. Completion and interruption hooks record opaque checkpoints. A stop event alone cannot establish that a lesson was learned. Waystone reports capture as best effort because the host can omit hooks and an agent can miss a lesson.
+A prompt hook registers every observed user turn for assessment. It supplies the turn reference and keeps a fingerprint for attributing user statements. The writer interprets the interaction in context, assesses whether a correction or observation can help a future task, and captures it or records a reason to skip. Completion and interruption hooks let Waystone count turns that ended without assessment. Capture remains best effort when a host omits hooks or a writer fails to identify a lesson.
 
 ## Candidate queue
 

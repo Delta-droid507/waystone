@@ -13,6 +13,7 @@ from .learning import Learning
 from .privacy import Forget
 from .recall import Answer, recall
 from .scope import ProjectCatalog, validate_scope
+from .signals import SKIP_REASONS, Signals, assess, prompt_evidence
 from .store import Store, WaystoneError, iso_time, now
 from .work import STATES, Work
 
@@ -41,6 +42,9 @@ def parser():
     staged.add_argument("--confirm", action="append", default=[])
     for name in ("capture", "status", "checkpoint", "integration", "rebuild"):
         commands.add_parser(name)
+    signal = commands.add_parser("signal")
+    signal.add_argument("signal_id")
+    signal.add_argument("--skip", choices=SKIP_REASONS)
     commands.add_parser("report").add_argument("issue", choices=["missed", "wrong"])
     commands.add_parser("mode").add_argument("mode", choices=["automatic", "review-only"])
     resolve = commands.add_parser("resolve")
@@ -149,10 +153,15 @@ def run(args, store):
         return learning.ops.mode(args.mode)
     if args.command == "checkpoint":
         return handle_hook(learning, args.value)
+    if args.command == "signal":
+        return assess(learning, args)
     if args.command == "resolve":
         return learning.resolve_live(args.event_id, args.project_id)
     if args.command == "status":
         return learning.status()
+    if args.command == "capture" and isinstance(args.value, dict) and "user_prompt" in args.value:
+        signal = Signals(store).get(args.value.get("signal_id"))
+        args.proof = prompt_evidence(signal, args.value)
     if args.command == "capture" and args.proof:
         session = os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
         event = policy.live_identity(args.value)
@@ -160,7 +169,7 @@ def run(args, store):
                 store, session, event["event_id"], "capture"):
             return {"status": "skipped", "disposition": "skipped", "reason": event["evidence_type"],
                     "event_id": event["event_id"], "scope": args.value.get("scope")}
-        result = learning.live(args.value, args.proof)
+        result = learning.live(args.value, args.proof, signal_id=args.value.get("signal_id"))
         if session:
             checkpoint(store, session, result["event_id"], "capture", result["status"])
         return result
@@ -264,7 +273,10 @@ def prepare(args, store):
         if not isinstance(context, dict):
             raise WaystoneError("Expected a context object")
         context.setdefault("workspace", str(Path.cwd()))
-        if any(field in args.value for field in policy.LIVE_FIELDS):
+        if "user_prompt" in args.value:
+            if not all(field in args.value for field in policy.LIVE_FIELDS):
+                raise WaystoneError("User statements require all live capture fields")
+        elif any(field in args.value for field in policy.LIVE_FIELDS):
             args.proof = policy.gather(args.value, store.root)
 
 

@@ -39,7 +39,8 @@ Uppercase arguments denote input values. STATE accepts `backlog`, `active` or `c
 | `waystone resolve EVENT PROJECT` | Apply an explicit project confirmation to an unresolved event and reassess. |
 | `waystone report missed` or `waystone report wrong` | Increment a missed lesson or incorrect publication count. |
 | `waystone integration` | Return the two agent definitions, hooks and user units as JSON strings bound to this root. |
-| `waystone checkpoint` | Read a Codex hook payload from stdin. Return a JSON object. |
+| `waystone checkpoint` | Read a Codex hook payload from stdin. A prompt hook returns the turn reference for a writer assessment. |
+| `waystone signal TURN_REF [--skip REASON]` | Inspect an observed turn or record why the writer found no lesson. See `waystone signal --help` for reasons. |
 
 Machine-readable responses go to standard output as JSON. Operational errors go to standard error with a nonzero exit status. A successful search with zero matches returns an empty result list. A `needs_clarification` response includes a question and any candidate project IDs. Search, show, and route take optional request context as JSON with the request text, workspace path, and story or task ID when known. After the user answers a clarification, pass the confirmed project ID in that request’s context. Waystone reports skipped files on standard error and continues with readable data. Forget returns `cleanup_incomplete` with the affected paths when it records the revocation but cannot verify that all physical copies were cleaned up.
 
@@ -69,10 +70,11 @@ All events need a single-line `title`, a nonempty `lesson` and an array of `sour
 | --- | --- |
 | `source_event_id` | Stable opaque string per lesson, at most 256 characters. Reuse it for retries. Waystone derives the event ID from it. |
 | `observed_at` | ISO 8601 timestamp with UTC offset. |
-| `evidence_type` | `verified_outcome` or `owning_source` for local verification. `user_statement` needs attributable prompt evidence for automatic preferences. `routine`, `one_off`, `speculation` and `no_lesson` produce counts. |
+| `evidence_type` | `verified_outcome` or `owning_source` for local verification. `user_statement` attributes a preference or a user-reported claim. `routine`, `one_off`, `speculation` and `no_lesson` produce counts. |
 | `sources` | Up to 16 single-line references of at most 512 characters each. Use local paths relative to the original workspace or absolute paths. An optional literal fragment after `#` must occur in the file. The local verifier checks ownership, a 4,000,000-byte limit and file identity. It cannot infer whether the text proves the conclusion. |
 | `kind` | Defaults to `lesson`. Advisory kinds include `fact`, `technique`, `procedure`, `correction` and `decision`. Use `after_action` for recent history and optional `group` for its route. Authority changes need human review. |
 | `scope`, `context` | Shared `general`, `personal`, `development` or `projects/ID`. Context can supply `workspace`, `request`, `repository`, `project_required` and `evidence_paths`. The catalog and tracked work constrain project assignment. |
+| `signal_id`, `user_prompt` | Pass the hook's turn reference as `signal_id` to record assessment. For `user_statement`, pass the exact observed user message as `user_prompt` on stdin. The CLI replaces supplied sources with the verified opaque turn reference. |
 | `story_id`, `task_id` | Optional related work IDs. Both must identify the same story when supplied. |
 | `time_sensitive` | Optional boolean. True adds `verification_required` on recall. |
 | `record_id`, `expected_revision` | Required together for automatic corrections. Use the record revision from `show`. Optional `new_status` takes `current`, `retired` or `superseded`. An explicit distinct `follow_up` on a status change nominates a review item. |
@@ -83,7 +85,9 @@ The response includes `event_id`, `status`, `disposition`, `reason` and `scope`.
 
 `status` exposes mode, last successful drain, pause state, oldest outstanding timestamp, failure reasons, per-event attempts and recent publication receipts. Reading status consumes one-time notices. The optional `feedback` counters record observed mistakes.
 
-`capture_mode` is best effort. `last_checkpoint`, `capture_gaps` and `open_turns` describe observed delivery. The optional hooks accept `session_id`, `turn_id` and `hook_event_name`. A prompt event also supplies `cwd` and `prompt`. Only a narrowly recognized persistent communication choice, such as “Always reply in Dutch”, can produce a preference. Stop and Interrupt discard response text. The adapter stores opaque session and event hashes and recent cursor state. Gaps count observed interrupted or unmatched turns. A wholly absent turn cannot be detected.
+The prompt hook records the turn reference, workspace scope and a fingerprint of the user text for attribution. It hands each observed turn to the writer for semantic assessment. The writer can capture verified local findings, preferences and attributed user reports. For user reports, use the original workspace and structured project context to select scope. Mentioning a project in passing does not assign a report to it. Several distinct findings can share a turn. An assessment can also record a specific reason to skip. The hook discards prompt and response text. Capture persists only the reusable finding and evidence references.
+
+`status` reports pending assessments, turns that ended without assessment and expired entries evicted from the bounded tracker. A wholly absent turn cannot be detected. Capture remains best effort when hooks or agents are unavailable. A verified turn reference attributes a statement to the user. Technical claims remain user reports until independently checked.
 
 ## Work logging
 

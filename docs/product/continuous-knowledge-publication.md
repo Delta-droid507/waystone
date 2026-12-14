@@ -56,7 +56,8 @@ Apply the following rules in order under the existing store lock. Record a stabl
 | Revoked material, rejected replay, invalid owner or invalid evidence | Block publication. Revocation overrides any earlier success receipt. Fresh evidence for a forgotten lesson follows the existing explicit relearning rule. |
 | Unresolved scope, conflicting evidence, stale target, uncertain provenance or imported material | Isolate the item for clarification or review. Continue processing independent events. |
 | Trusted instruction, tool permission or automatic workflow change | Keep as a review exception. A learned procedure can be stored as advisory knowledge without becoming an instruction. |
-| Clearly expressed persistent language, formatting or tone preference | Publish within its evidenced scope. A one-off request stays local to the task. |
+| Durable response preference inferred by the writer from an attributable user statement | Publish within its evidenced scope. A one-off request stays local to the task. |
+| A reusable fact or technical lesson the user reported directly | Publish with user attribution and flag it for independent verification. |
 | Verified reusable fact, technique, correction or decision supported by an owning source | Publish as a current topic. Mark volatile facts `time_sensitive` for later verification. |
 | After-action account of a particular event | Publish to recent history. Extract a separate current lesson only when it has independent practical value. |
 | Speculation, routine activity or no reusable conclusion | Skip. Retain a reason count only. |

@@ -25,7 +25,9 @@ Verify the outcome before crediting a token saving. A skipped duplicate is a suc
 
 ## 3. Learning from corrections
 
-In a disposable store, start with a project-specific persistent language preference. Submit a different language and inspect the proposed replacement. Before approval, only the previous choice should be available. After approval, ask for a different task without mentioning a language. Check that the agent uses the new choice, that the previous choice remains available only through history and that a separate project cannot recall it. Count correct applications over eligible opportunities.
+In a disposable store, give the writer ordinary feedback about an omitted detail, a new fact or a technique that worked. Check whether it captures the reusable finding and preserves any uncertainty. Include unrelated routine feedback and verify the writer records a reason to skip. Use different wording across cases.
+
+For preference changes, start with a project-specific preference and give feedback that changes it. Verify the proposed replacement while the previous choice is still current. After approval, ask for a different task without mentioning the preference. Check that the agent uses the new choice, the previous choice is only available in history and a separate project cannot recall it. Count correct applications over eligible opportunities.
 
 ## 4. Understanding gathered knowledge
 

@@ -1,17 +1,7 @@
 """Codex hook adapter. Discard prompts, responses, tool output and transcript paths."""
-import re
-from pathlib import Path
-
-from .policy import evidence
+from .signals import Signals
+from .scope import project_scope
 from .store import WaystoneError, fingerprint, iso_time, text_field
-
-
-PREFERENCE = re.compile(
-    r"(?:from now on,? |always |please always |voortaan )"
-    r"(?P<choice>(?:use (?:bullets|bullet points|headings|a formal tone|a casual tone)"
-    r"|(?:reply|respond|write|answer) in (?:English|Dutch|German|French|Spanish)"
-    r"|(?:antwoord|schrijf) in het (?:Nederlands|Engels))"
-    r"(?: for (?:project updates|reports|summaries|emails))?)[.!]?", re.I)
 
 
 def already_seen(store, session, ref, kind):
@@ -31,6 +21,7 @@ def checkpoint(store, session, ref, kind, disposition):
     turn = fingerprint(ref)
     if kind == "UserPromptSubmit":
         if cursor.get("open"):
+            Signals(store).close_turn(cursor["open"])
             state["gaps"] += 1
         cursor["open"] = turn
     if kind in {"Stop", "Interrupt"}:
@@ -51,28 +42,31 @@ def handle_hook(learning, payload):
     turn = text_field(payload["turn_id"], "Turn")
     ref = fingerprint([session, turn])
     disposition = "skipped:no_structured_lesson"
+    output = {}
+    signals = Signals(learning.store)
     if kind == "UserPromptSubmit":
-        match = PREFERENCE.fullmatch(payload.get("prompt", "").strip())
-        if match:
-            source = ["codex:user#" + ref]
-            choice = match["choice"]
-            topic = "language"
-            if choice.lower().startswith("use "):
-                topic = "tone" if "tone" in choice.lower() else "formatting"
-            suffix = choice.lower().partition(" for ")[2]
-            title = "Preferred " + topic + (" for " + suffix if suffix else "")
-            event = {"title": title, "lesson": choice[0].upper() + choice[1:] + ".",
-                     "kind": "preference", "source_event_id": ref + "/preference", "observed_at": iso_time(),
-                     "sources": source, "context": {"workspace": str(Path(payload["cwd"]).resolve())},
-                     "evidence_type": "user_statement"}
-            receipt = learning.live(event, evidence("prompt", "verified", source, []))
-            disposition = receipt["status"]
+        prompt = payload.get("prompt", "")
+        if not isinstance(prompt, str):
+            raise WaystoneError("Prompt must be text")
+        project = learning.catalog.workspace(payload.get("cwd"))
+        scope = project_scope(project) if project else "general"
+        if prompt.strip() and signals.register(ref, prompt, scope):
+            disposition = "assessment_due"
+            output = {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": (
+                f"Waystone observed turn {ref}. "
+                "Before finishing, delegate the learning assessment to waystone_writer. "
+                "Pass this turn ID, the user feedback, the retrieval handoff and any primary evidence. "
+                "The writer decides what to capture or why to skip."
+            )}}
+    if kind in {"Stop", "Interrupt"}:
+        signals.close_turn(fingerprint(ref))
     checkpoint(learning.store, session, ref, kind, disposition)
-    return {}
+    return output
 
 
 def capture_status(store):
     state = store.json(store.path("store/state/checkpoints.json"), default={})
     return {"capture_mode": "best_effort", "last_checkpoint": state.get("last"),
             "capture_gaps": state.get("gaps", 0),
-            "open_turns": sum("open" in cursor for cursor in state.get("sessions", {}).values())}
+            "open_turns": sum("open" in cursor for cursor in state.get("sessions", {}).values()),
+            "learning_signals": Signals(store).stats()}

@@ -15,9 +15,10 @@ class WSEB(unittest.TestCase):
     catalog = test_cli.WaystoneCLI.catalog
 
     def prefer(self, turn, choice, cwd=None):
-        self.cli("checkpoint", data={"session_id": "sample", "turn_id": turn,
-                 "hook_event_name": "UserPromptSubmit", "cwd": cwd or str(self.root),
-                 "prompt": "Always reply in " + choice + "."})
+        from test_signals import learn, prompt_event
+
+        event = prompt_event(self.root, "Always reply in " + choice + ".", turn, cwd)
+        learn(self.cli, event, "Preferred language", f"Reply in {choice}.")
 
     def test_change_needs_review_and_replaces_the_old_preference(self):
         self.cli("mode", "automatic")
@@ -168,7 +169,7 @@ class WSEB(unittest.TestCase):
         roles = self.cli("integration")
         self.assertIn("recall QUERY --check-sources", roles["waystone_retrieval.toml"])
         self.assertIn("needs_show", roles["waystone_retrieval.toml"])
-        self.assertIn("Skip unchanged recall", roles["waystone_writer.toml"])
+        self.assertIn("Independently assess the turn", roles["waystone_writer.toml"])
 
 
 class UsageComparison(unittest.TestCase):

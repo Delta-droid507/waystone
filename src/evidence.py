@@ -54,9 +54,11 @@ def prepare_check(record, outcomes):
         return unchecked("Sources unverified. No published file comparison is available.")
     if receipt["record_revision"] != record.revision:
         return unchecked("Record edited since publication. Verify the finding and source references.")
+    if meta.get("reason") == "user_reported":
+        return unchecked("The user reported this finding. The underlying claim has not been independently checked.")
     if meta.get("kind") == "preference":
         if meta.get("reason") == "persistent_preference":
-            return {"evidence": "The user stated this preference directly."}
+            return {"evidence": "This preference was learned from the user's message."}
         if meta.get("decision_source") == "user":
             return {"evidence": "The user approved this preference."}
     if meta.get("decision_source") != "automatic" or meta.get("reason") not in {"verified_outcome", "owning_source"}:

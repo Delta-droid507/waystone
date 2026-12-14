@@ -169,7 +169,9 @@ class LivePublication(unittest.TestCase):
         self.enable()
         event = {"session_id": "session-secret", "turn_id": "123", "hook_event_name": "UserPromptSubmit",
                  "prompt": "From now on, use bullets for project updates.", "cwd": str(self.root)}
-        self.cli("checkpoint", data=event)
+        from test_signals import learn
+
+        learn(self.cli, event, "Project updates", "Use bullets for project updates.")
         self.cli("checkpoint", data=event)
         stop = dict(event, hook_event_name="Stop", last_assistant_message="secret output")
         self.cli("checkpoint", data=stop)
@@ -296,8 +298,11 @@ class LivePublication(unittest.TestCase):
         self.enable()
         prompt = {"session_id": "test", "turn_id": "a", "hook_event_name": "UserPromptSubmit",
                   "prompt": "Always reply in Dutch.", "cwd": str(self.root)}
-        self.cli("checkpoint", data=prompt)
-        self.cli("checkpoint", data=dict(prompt, turn_id="b", prompt="Always reply in English."))
+        from test_signals import learn
+
+        learn(self.cli, prompt, "Preferred language", "Reply in Dutch.")
+        learn(self.cli, dict(prompt, turn_id="b", prompt="Always reply in English."),
+              "Preferred language", "Reply in English.")
         self.assertEqual(len(self.cli("search", "Dutch")), 1)
         self.assertFalse(self.cli("search", "English"))
         self.assertEqual(self.cli("status")["awaiting_review"], 1)

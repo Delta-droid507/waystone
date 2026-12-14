@@ -9,7 +9,7 @@ import re
 from .knowledge import sources
 from .store import WaystoneError, fingerprint, text_field
 
-POLICY_VERSION = 1
+POLICY_VERSION = 2
 SKIP_REASONS = {"speculation", "routine", "one_off", "no_lesson"}
 LIVE_FIELDS = ("source_event_id", "observed_at", "evidence_type")
 AUTHORITY = re.compile(
@@ -132,8 +132,12 @@ def decide(row, target, marks, mode):
         return Decision("pending", "review_only")
     if kind in {"instruction", "permission", "workflow", "tool_permission", "automation"}:
         return Decision("pending", "authority_change")
-    if row["origin"] == "prompt" and kind == "preference" and row["quality"] == "verified":
-        return Decision("auto_pending_publication", "persistent_preference")
+    if (row["origin"] == "prompt" and row["quality"] == "verified"
+            and evidence_type == "user_statement"):
+        if kind == "preference":
+            return Decision("auto_pending_publication", "persistent_preference")
+        if kind in {"fact", "lesson", "technique", "correction"}:
+            return Decision("auto_pending_publication", "user_reported")
     if AUTHORITY.search(row["title"] + " " + row["lesson"]):
         return Decision("pending", "authority_change")
     if evidence_type == "conflicting":

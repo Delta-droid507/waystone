@@ -9,6 +9,7 @@ from .operations import FAILURES, Operations
 from .history import History
 from .knowledge import STATUSES, Record, copy_keys, record_directory, sources
 from .scope import Resolution, validate_scope
+from .signals import Signals, verify_scope
 from .store import WaystoneError, fingerprint, identifier, iso_date, iso_time, now, text_field
 
 
@@ -142,10 +143,17 @@ class Learning:
             return Resolution(None, candidates=tuple(sorted(self.catalog.projects)))
         return selected
 
-    def live(self, value, proof):
+    def live(self, value, proof, *, signal_id=None):
         fields = self.candidate_fields(value)
         identity = policy.live_identity(value)
         resolved = self.live_scope(value, fields, proof)
+        signals = None
+        if signal_id is not None:
+            signals = Signals(self.store)
+            verify_scope(signals.get(signal_id), resolved.scope)
+            if identity["evidence_type"] in policy.SKIP_REASONS:
+                raise WaystoneError("Use signal --skip with an assessment reason")
+            identity["event_id"] = "e-" + fingerprint([signal_id, identity["event_id"]])[:32]
         if "expected_revision" in value or "target_revision" in value:
             fields["target_revision"] = value.get("expected_revision", value.get("target_revision"))
         state = self.ops.read()
@@ -156,7 +164,13 @@ class Learning:
         if not resolved.scope:
             row["candidate_project_ids"] = list(resolved.candidates)
         row["revision"] = revision_for(row)
-        return self.enqueue_live(row, state["paused"])
+        result = self.enqueue_live(row, state["paused"])
+        if signals is not None and result["status"] in {
+            "published", "duplicate", "pending", "queued", "needs_clarification",
+            "auto_pending_publication", "approved_pending_publication", "revoked",
+        }:
+            signals.update(signal_id, status="assessed", reason="capture")
+        return result
 
     def enqueue_live(self, row, paused):
         event_id = row["event_id"]
