@@ -3,6 +3,7 @@ import json
 
 from .knowledge import copy_keys, member_copy_keys
 from .learning import candidate_record_id
+from .policy import lesson_key
 from .store import WaystoneError, fingerprint, identifier, iso_time
 
 
@@ -92,10 +93,17 @@ class Forget:
                     copies.update(version.copies)
             if previous == (len(ids), len(copies)):
                 break
+        lessons = {lesson_key({"lesson": record.body}) for record in records.values() if record.id in ids}
+        for record in records.values():
+            if record.id in ids or ids.intersection(record.metadata.get("record_ids", [])):
+                lessons.update(record.metadata.get("lesson_ids", []))
+                for member in record.metadata.get("members", []):
+                    if member["id"] in ids:
+                        lessons.update(member.get("lesson_ids", []))
         for candidate in self.learning.candidates():
             if candidate_record_id(candidate) in ids:
                 copies.update(copy_keys(candidate["title"], candidate["lesson"], candidate["sources"]))
-        return {"request_id": record_id, "record_ids": sorted(ids), "copy_ids": sorted(copies),
+        return {"request_id": record_id, "lesson_ids": sorted(lessons), "record_ids": sorted(ids), "copy_ids": sorted(copies),
                 "source_ids": [], "forgotten_at": iso_time()}
 
     def purge(self):
@@ -118,6 +126,19 @@ class Forget:
                 except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
                     self.store.report(self.learning.queue_path(candidate["event_id"]), error)
         self.scrub_staging(marks)
+        ids = {key for mark in marks for key in mark["record_ids"]}
+        outcomes = self.learning.outcomes()
+        for event, outcome in outcomes.items():
+            if outcome.get("record_id") in ids or outcome["status"] == "revoked":
+                outcomes[event] = {"event_id": event, "status": "revoked", "reason": "revoked",
+                                   "scope": None, "disposition": "revoked"}
+                self.learning.ops.clear_failure(event)
+        self.store.write_json(self.learning.outcomes_path, outcomes)
+        provenance = self.knowledge.provenance()
+        if ids.intersection(provenance):
+            self.store.write_json(self.knowledge.provenance_path(), {
+                key: value for key, value in provenance.items() if key not in ids
+            })
         self.history.groups()
         self.knowledge.route()
 

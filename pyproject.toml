@@ -12,5 +12,6 @@ requires-python = ">=3.11"
 [project.scripts]
 waystone = "waystone.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["waystone"]
+package-dir = {waystone = "src"}

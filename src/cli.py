@@ -1,14 +1,18 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
 
+from . import integration, policy
+from .checkpoints import already_seen, checkpoint, handle_hook
+from .operations import FAILURES, Operations
 from .knowledge import Knowledge
 from .learning import Learning
 from .privacy import Forget
 from .scope import ProjectCatalog, validate_scope
-from .store import Store, WaystoneError
+from .store import Store, WaystoneError, iso_time, now
 from .work import STATES, Work
 
 
@@ -25,8 +29,14 @@ def parser():
     staged = commands.add_parser("import-payload")
     staged.add_argument("path")
     staged.add_argument("--confirm", action="append", default=[])
-    for name in ("capture", "status", "process-queue", "rebuild"):
+    for name in ("capture", "status", "checkpoint", "integration", "rebuild"):
         commands.add_parser(name)
+    commands.add_parser("report").add_argument("issue", choices=["missed", "wrong"])
+    commands.add_parser("mode").add_argument("mode", choices=["automatic", "review-only"])
+    resolve = commands.add_parser("resolve")
+    resolve.add_argument("event_id")
+    resolve.add_argument("project_id")
+    commands.add_parser("process-queue").add_argument("--worker", action="store_true")
     commands.add_parser("forget").add_argument("record_id")
     rescope = commands.add_parser("rescope")
     rescope.add_argument("record_id")
@@ -72,8 +82,8 @@ def work_commands(commands):
 
 def default_root():
     module = Path(__file__).resolve()
-    root = module.parent.parent.parent
-    if module == root / "src/waystone/cli.py" and (root / "pyproject.toml").is_file():
+    root = module.parent.parent
+    if module == root / "src/cli.py" and (root / "pyproject.toml").is_file():
         return root
     raise WaystoneError("Cannot locate the installation root. Use --root to select the Waystone directory")
 
@@ -108,10 +118,34 @@ def recall(args, knowledge, catalog, work):
 
 
 def run(args, store):
+    if args.command == "integration":
+        return integration.render(store.root)
     catalog = ProjectCatalog(store)
     knowledge = Knowledge(store)
     work = Work(store)
     learning = Learning(store, knowledge, catalog, work)
+    if args.command == "report":
+        learning.ops.count("feedback", args.issue)
+        return learning.ops.read()["feedback"]
+    if args.command == "mode":
+        return learning.ops.mode(args.mode)
+    if args.command == "checkpoint":
+        return handle_hook(learning, args.value)
+    if args.command == "resolve":
+        return learning.resolve_live(args.event_id, args.project_id)
+    if args.command == "status":
+        return learning.status()
+    if args.command == "capture" and args.proof:
+        session = os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+        event = policy.live_identity(args.value)
+        if session and event["evidence_type"] in policy.SKIP_REASONS and already_seen(
+                store, session, event["event_id"], "capture"):
+            return {"status": "skipped", "disposition": "skipped", "reason": event["evidence_type"],
+                    "event_id": event["event_id"], "scope": args.value.get("scope")}
+        result = learning.live(args.value, args.proof)
+        if session:
+            checkpoint(store, session, result["event_id"], "capture", result["status"])
+        return result
     if knowledge.resume_scope_change():
         learning.history.groups()
         knowledge.route()
@@ -119,10 +153,7 @@ def run(args, store):
     if args.command in {"search", "show", "route"}:
         return recall(args, knowledge, catalog, work)
     if args.command == "capture":
-        value = json.load(sys.stdin)
-        if isinstance(value, dict) and isinstance(value.setdefault("context", {}), dict):
-            value["context"].setdefault("workspace", str(Path.cwd()))
-        return learning.capture(value)
+        return learning.capture(args.value)
     if args.command == "import-payload":
         return learning.import_payload(args.path, confirmations(args.confirm))
     if args.command == "rebuild":
@@ -149,7 +180,7 @@ def run(args, store):
         }
         return actions[args.action]()
     if args.command == "process-queue":
-        return maintain(store, knowledge, learning, work)
+        return maintain(store, knowledge, learning, work, args.worker)
     if args.command == "story":
         return stories(args, catalog, work)
     if args.command == "task":
@@ -177,20 +208,46 @@ def stories(args, catalog, work):
     return work.list((args.state,) if args.state else STATES, scope)
 
 
-def maintain(store, knowledge, learning, work):
-    try:
-        work.resume_moves()
-    except (OSError, WaystoneError, ValueError, TypeError, KeyError) as error:
-        store.report(store.root / "store/state/story-move.json", error)
-    Forget(store, knowledge, learning.history, learning).purge()
-    results = learning.process()
-    results["compacted"] = learning.history.compact()
-    knowledge.route()
-    if knowledge.index_state() != "current":
+def maintain(store, knowledge, learning, work, worker):
+    ops = learning.ops
+    state = ops.read()
+    knowledge.revocations()
+    learning.outcomes()
+    ops.failures()
+    if state["paused"]:
         knowledge.restore_index()
+        ops.healthy()
+    results = learning.process(worker=worker)
+    today = now().date().isoformat()
+    if not worker or (state.get("maintenance") != today and not ops.failures()):
+        work.resume_moves()
+        Forget(store, knowledge, learning.history, learning).purge()
+        results["compacted"] = learning.history.compact()
+        knowledge.route()
+        if knowledge.index_state() != "current":
+            knowledge.restore_index()
+        ops.update(maintenance=today)
     if store.issues:
         results["issues"] = store.issues
+    if any(row.get("reason") == "publication_failed" for row in results["processed"]):
+        if knowledge.index_state() != "current":
+            knowledge.restore_index()
+    ops.update(last_successful_drain=iso_time(), consecutive_failures=0)
     return results
+
+
+def prepare(args, store):
+    if args.command not in {"capture", "checkpoint"}:
+        return
+    args.value = json.load(sys.stdin)
+    args.proof = None
+    if args.command == "capture" and isinstance(args.value, dict):
+        context = args.value.setdefault("context", {})
+        if not isinstance(context, dict):
+            raise WaystoneError("Expected a context object")
+        context.setdefault("workspace", str(Path.cwd()))
+        if any(field in args.value for field in policy.LIVE_FIELDS):
+            args.proof = policy.gather(args.value, store.root)
 
 
 def main(argv=None):
@@ -198,8 +255,18 @@ def main(argv=None):
     store = None
     try:
         store = Store(args.root or default_root())
-        with store.lock():
-            result = run(args, store)
+        prepare(args, store)
+        with store.lock(recall=args.command in {"route", "show", "search"},
+                        skip_busy=getattr(args, "worker", False)) as acquired:
+            if not acquired:
+                print(json.dumps({"status": "busy", "processed": []}))
+                return 0
+            try:
+                result = run(args, store)
+            except FAILURES as error:
+                if args.command == "process-queue":
+                    Operations(store).failed_drain(error)
+                raise
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (WaystoneError, ValueError, TypeError, KeyError, OSError, sqlite3.Error) as error:

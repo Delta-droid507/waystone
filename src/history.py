@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from itertools import groupby
 
 from .knowledge import Record, copy_keys, monthly_record, read_record, record_directory
+from .policy import lesson_key
 from .store import WaystoneError, fingerprint, identifier, now
 
 
@@ -21,6 +22,7 @@ class History:
         metadata = {
             "id": event_id, "scope": scope, "confirmed_on": now().date().isoformat(),
             "status": "superseded" if new_status == "current" else new_status, "tier": "recent",
+            "lesson_ids": [lesson_key({"lesson": previous.body}), lesson_key(candidate)],
             "record_ids": [previous.id], "sources": references, "group": "changes",
             "event_id": candidate["event_id"],
             "time_sensitive": previous.metadata.get("time_sensitive", False) or candidate.get("time_sensitive", False),
@@ -48,6 +50,7 @@ class History:
             "group": record.metadata.get("group", "reviews"),
             "time_sensitive": record.metadata.get("time_sensitive", False),
             "copy_ids": sorted(record.copy_ids),
+            "lesson_ids": record.metadata.get("lesson_ids", [lesson_key({"lesson": record.body})]),
             "summary": body if len(body) <= 320 else body[:317].rstrip() + "…",
         }
 

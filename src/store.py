@@ -79,15 +79,22 @@ class Store:
             self.path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
 
     @contextmanager
-    def lock(self):
-        self.initialize()
+    def lock(self, *, recall=False, skip_busy=False):
         lock_path = self.path("store/state", "writer.lock")
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        flags = os.O_RDONLY
+        if not recall or not lock_path.is_file() or self.root.stat().st_mode & 0o077:
+            self.initialize()
+            flags = os.O_CREAT | os.O_RDWR
+        fd = os.open(lock_path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, "rb") as lock:
             if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
                 raise WaystoneError("The Waystone lock must be a regular file")
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            yield
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if skip_busy else 0))
+            except BlockingIOError:
+                yield False
+                return
+            yield True
 
     def read(self, path):
         path = self.path(path)

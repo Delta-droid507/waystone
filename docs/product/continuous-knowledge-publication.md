@@ -1,16 +1,22 @@
 # Continuous knowledge publication
 
-**Status** · Proposed for implementation. This specifies the next version of live learning in [Waystone’s architecture](architecture.md#candidate-queue). The installed version still requires review.
+This specification defines the behavior of the [candidate queue](architecture.md#candidate-queue). The [CLI reference](reference.md) describes the implemented contract. The [rollout checks](verification.md) distinguish worker recovery from host-dependent capture.
 
 ## Outcome
 
 During ordinary local Codex work, an agent notices a durable lesson, records its evidence, and continues working. Waystone publishes eligible knowledge locally without waiting for a “remember this” message, an approval click, a story closing, or another chat. The next relevant task can recall it through the ordinary router. Publication means writing to the owner’s local knowledge store. It grants no permissions and sends nothing externally.
 
-**Proposed service target** · Attempt publication immediately after durable capture. While the local worker is healthy and the machine is awake, pick up interrupted captures within 60 seconds. Count latency from durable receipt. Report missed capture opportunities separately from publication failures.
+**Service target** · Attempt publication immediately after durable capture. While the local worker is healthy and the machine is awake, pick up interrupted captures within 60 seconds. Count latency from durable receipt. Report missed capture opportunities separately from publication failures.
 
 ## A practical case
 
 The CLI stopped finding Waystone after the architecture file moved into `docs/`. A failed invocation, the source change, and a successful invocation from another workspace support a reusable Development lesson. Codex submits it as soon as the fix is verified. Waystone publishes a current topic such as “Locating Waystone from an unrelated workspace” and associates it with the task. Later, an agent diagnosing the same symptom can find the lesson by searching for “installation root”. A timeline of the failure belongs in the work log.
+
+## Dedicated agents and source layout
+
+Every normal Codex task starts with the dedicated `waystone_retrieval` agent, including simple lookups. The dedicated `waystone_writer` agent evaluates verified work and checks for missed lessons before the parent finishes. Pass the original scope context and primary evidence between these roles. Only the writer submits a given finding. Specialists must complete their own role without spawning another specialist. The background service never launches an agent. See [ADR 0002](../adr/0002-dedicated-agents.md).
+
+Keep Python modules directly in `src/`. Keep the installed package name `waystone` and test the CLI from an unrelated workspace. Keep only directories in `docs/` and only one README at the repository root. Put technical material in [product](../../README.md#product-documentation) and dated decision records in [adr](../../README.md#architecture-decision-records). Provide a tested tutorial, operating instructions, CLI reference and an explanation of the architecture.
 
 ## Two independent responsibilities
 
@@ -29,7 +35,7 @@ Extend `waystone capture` JSON on stdin. The adapter supplies a stable source ev
   "lesson": "Resolve the editable installation from the package layout and pyproject.toml. Moving documentation must not change the selected store.",
   "kind": "lesson",
   "scope": "development",
-  "sources": ["src/waystone/cli.py#default_root", "tests/test_cli.py#test_default_root_from_an_unrelated_workspace"],
+  "sources": ["src/cli.py#default_root", "tests/test_cli.py#test_default_root_from_an_unrelated_workspace"],
   "source_event_id": "example-session/turn-12/finding-1",
   "observed_at": "2026-12-14T09:30:00+01:00",
   "evidence_type": "verified_outcome",
@@ -38,7 +44,7 @@ Extend `waystone capture` JSON on stdin. The adapter supplies a stable source ev
 }
 ```
 
-The example illustrates proposed fields. Require a traceable result or attributable user statement. Resolve context using the existing project catalog, workspace and task. Validate supplied IDs against the same story and scope. Store minimal references, never raw command output or chat bodies. If scope is ambiguous, persist a restricted unresolved item before acknowledging it. Retry resolution with new context. Never silently broaden project knowledge to general scope.
+The example illustrates the live contract. Replace the illustrative work IDs and timestamp with the actual checkpoint. Require a traceable result or attributable user statement. Resolve context using the existing project catalog, workspace and task. Validate supplied IDs against the same story and scope. Store minimal references, never raw command output or chat bodies. If scope is ambiguous, persist a restricted unresolved item before acknowledging it. Retry resolution with new context. Never silently broaden project knowledge to general scope.
 
 ## Automatic decisions
 
@@ -59,18 +65,9 @@ One well-supported interaction in the same scope can establish a change. For upd
 
 ## Writer and recovery
 
-- In `learning.py`, separate deciding from committing. Today `capture` creates `pending`, `approve` authorizes a revision, and `process` only publishes approved work. Introduce `queued` for newly captured live events and `auto_pending_publication` for a durable automatic decision. Keep `pending` for manual exceptions and `approved_pending_publication` for existing human decisions. Extend queue validation, revision hashing, expiry, retry, review and status together.
+- In `learning.py`, separate deciding from committing. Use `queued` for newly captured live events and `auto_pending_publication` for a durable automatic decision. Keep `pending` for manual exceptions and `approved_pending_publication` for existing human decisions. Extend queue validation, revision hashing, expiry, retry, review and status together.
 - Bind the automatic decision to candidate revision, target revision, scope, evidence fingerprint and policy version. Store `decision_source` as `automatic` or `user`, the reason, and decision time. Never manufacture a user approval. Validate the decision again before writing. Invalidate outdated decisions and reassess from fresh evidence.
 - Reuse the single writer in `Learning._publish`. Recheck revocations and terminal receipts, snapshot once, write canonical Markdown atomically, regenerate affected routes and history groups, refresh SQLite FTS5, persist the outcome, then remove the queue file. Preserve the existing event ID through retries. If Markdown already contains the event, finish any missing downstream work exactly once. Acknowledge `published` only after recovery completes.
 - In `cli.py`, keep the explicit `--root` override and existing JSON interfaces. Return the event ID, disposition, scope, reason and published record ID when available. Run bounded batches through `process-queue`, oldest due first. Separate frequent queue draining from expensive history maintenance. Release the lock between batches. Keep model calls and evidence gathering outside the lock.
 - Use one user-level timer and a short-lived service invoking the installed virtualenv executable with an absolute store root. Skip overlapping runs. On login or resume drain overdue work. Retry transient errors after 1, 5 and 15 minutes, then isolate the failing event. After three consecutive store-wide failures pause promotion, continue durable capture where possible and issue one notice. Use periodic health checks to resume automatically when the store is consistent. Surface recovery once.
 - Preserve the 30-day expiry for undecided exceptions and the existing 30-day recent history and monthly summaries. An interrupted write remains recoverable. Apply forgetting to new staging, evidence references, receipts and summaries, retaining only minimal revocation markers. Do not retain candidate text in service logs.
-
-## Operation and rollout
-
-1. Implement the decision path and shared writer first. Preserve existing pending items for human review and retry prior approvals. Keep the one-time import flow separate. Introduce an explicit cutover boundary so previously queued proposals cannot silently become automatic.
-2. Connect ordinary Codex work and the worker. At cutover update `store/CODEX.md`, the README and the architecture’s queue description together. Keep the global router short. Skip routine success notices. Notify once when an exception requires attention.
-3. Extend `waystone status` with capture mode, last checkpoint, last successful drain, oldest outstanding event, counts by decision and failure reason, and paused state. Provide a recent publication list with record IDs, evidence and revision. Allow corrections by ID and removal with `forget`. Provide a reversible switch to review-only mode that also stops queued automatic decisions before commit.
-4. Follow a real change through ordinary work, capture, automatic publication and recall from another session. Record the event ID, decision reason, record ID and timing in the story log. Observe recovery across a real interruption and check that retries produce one searchable record. Track missed lessons and wrong publications as they occur. Keep capture reliability and successful publication visible as separate outcomes.
-
-**Completion condition** · A normal local session produces a useful, sourced lesson without an explicit memory request. Waystone publishes it without manual approval, another session retrieves it in scope, and the user can inspect, correct or forget it. A queued lesson left by an interrupted session can reach the same result without reopening Codex.

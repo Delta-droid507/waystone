@@ -18,9 +18,9 @@ class WaystoneCLI(unittest.TestCase):
 
     def cli(self, *args, data=None, success=True):
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "waystone", "--root", str(self.root), *args],
+            [sys.executable, "-B", "-m", "src", "--root", str(self.root), *args],
             cwd=self.root,
-            env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+            env={**os.environ, "PYTHONPATH": str(REPOSITORY)},
             input=None if data is None else json.dumps(data),
             text=True,
             capture_output=True,
@@ -34,9 +34,9 @@ class WaystoneCLI(unittest.TestCase):
 
     def test_default_root_from_an_unrelated_workspace(self):
         result = subprocess.run(
-            [sys.executable, "-B", "-c", "from waystone.cli import default_root; print(default_root())"],
+            [sys.executable, "-B", "-c", "from src.cli import default_root; print(default_root())"],
             cwd=self.root,
-            env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+            env={**os.environ, "PYTHONPATH": str(REPOSITORY)},
             text=True,
             capture_output=True,
         )

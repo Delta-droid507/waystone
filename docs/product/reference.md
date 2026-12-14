@@ -1,0 +1,96 @@
+# Waystone CLI reference
+
+This reference covers the local Python 0.1.0 CLI in this checkout. `waystone [--root DIRECTORY] COMMAND` uses an existing owner-controlled directory. The default is the editable installation root. See [the parser](../../src/cli.py) for the complete argument definitions.
+
+## Commands
+
+Uppercase arguments denote input values. STATE accepts `backlog`, `active` or `closed`.
+
+| Command | Behavior |
+| --- | --- |
+| `waystone search QUERY [--context-json JSON] [--history]` | Return ranked matches with record IDs, excerpts, and source references. Infer scope from the request context and ask for clarification when needed. |
+| `waystone show RECORD_ID [--context-json JSON] [--history]` | Return one eligible Markdown record using the same scope and history checks as search. |
+| `waystone route [--context-json JSON]` | Return the Markdown routes visible in the resolved scope. |
+| `waystone import-payload PATH [--confirm ENTRY_ID=PROJECT_ID]` | Validate a staged payload, infer scope per entry, and queue eligible entries for review. Use `--confirm` to resume an entry after the user answers its scope question. |
+| `waystone capture` | Read JSON from stdin. Save and assess a live event immediately. Legacy proposals remain manual. |
+| `waystone review list` | List candidates awaiting review with their age. |
+| `waystone review show EVENT_ID` | Preview the exact candidate text, revision, scope, evidence, and any record it would change. |
+| `waystone review approve EVENT_ID --revision REVISION_ID` | Record the user’s approval and publish the revision shown through the single writer. |
+| `waystone review renew EVENT_ID` | Extend an undecided candidate’s review window by 30 days from renewal. |
+| `waystone review reject EVENT_ID` | Record the review decision and discard the candidate from pending work. |
+| `waystone story add TITLE --done-when CONDITION [--context-json JSON]` | Allocate a stable story ID and create a backlog folder. |
+| `waystone story show STORY_ID` | Return the story and its tasks from the current folder. |
+| `waystone story list [--state STATE] [--context-json JSON]` | List stories in the current scope by folder state. |
+| `waystone story move STORY_ID STATE` | Move the whole story folder to `backlog`, `active`, or `closed` by stable ID. |
+| `waystone task add STORY_ID TITLE [--evidence REFERENCE]` | Allocate a task ID and create an unchecked task Markdown file. |
+| `waystone task complete TASK_ID` | Mark the task's completion checkbox. |
+| `waystone log add STORY_ID [--task TASK_ID]` | Read a short work update from standard input and append it to the story log. Use plain text or JSON with `change` and optional `evidence` and `next`. |
+| `waystone log tail STORY_ID [--limit N]` | Read the latest three useful events by default. |
+| `waystone status` | Report queue health, the number of expired proposals, pending publications, and index status. |
+| `waystone rescope RECORD_ID SCOPE` | Move a current topic to an explicitly chosen scope while keeping its ID. Withhold history still assigned to the old scope. |
+| `waystone forget RECORD_ID` | Apply a durable revocation and remove the record from Waystone recall and history. |
+| `waystone rebuild` | Recreate the SQLite index from eligible Markdown. |
+| `waystone process-queue` | Run up to 20 due events in age order. Manual runs include isolated events and force history maintenance. |
+| `waystone process-queue --worker` | Skip a busy lock, respect retry times and isolate exhausted events. Run maintenance when due. |
+| `waystone mode automatic` | Start a new automatic publication period if currently in review-only mode. |
+| `waystone mode review-only` | Stop new automatic commits. Previously written Markdown can finish recovery. Default for a new store. |
+| `waystone resolve EVENT PROJECT` | Apply an explicit project confirmation to an unresolved event and reassess. |
+| `waystone report missed` or `waystone report wrong` | Increment a missed lesson or incorrect publication count. |
+| `waystone integration` | Return the two agent definitions, hooks and user units as JSON strings bound to this root. |
+| `waystone checkpoint` | Read a Codex hook payload from stdin. Return a JSON object. |
+
+Machine-readable responses go to standard output as JSON. Operational errors go to standard error with a nonzero exit status. A successful search with zero matches returns an empty result list. A `needs_clarification` response includes a question and any candidate project IDs. Search, show, and route take optional request context as JSON with the request text, workspace path, and story or task ID when known. After the user answers a clarification, pass the confirmed project ID in that request’s context. Waystone reports skipped files on standard error and continues with readable data. Forget returns `cleanup_incomplete` with the affected paths when it records the revocation but cannot verify that all physical copies were cleaned up.
+
+## One-time Codex app payload
+
+The app produces a versioned JSON file containing the selected entries. Include a capture date and an entry list. Each entry supplies an ID unique within the payload, a title, proposed lesson, source references, and project evidence when available, such as a workspace path or repository name. Record scope hints as evidence for Waystone to evaluate. The user can review the payload before it is saved.
+
+Save the file under `workspace/imports/codex/` and import it with the local CLI. Waystone validates it, infers scope per entry, asks the user about ambiguous entries, and sends eligible proposals to the normal review queue. An import receipt records the first resolved scope for an unchanged entry before queueing it. Reimporting the same entry, even under a different filename or after a catalog change, keeps that scope. Use `rescope` to change a published record explicitly. Publication requires the user’s approval in Waystone. The handoff consists of the payload file. Waystone handles import and review through its local CLI.
+
+Payload fields use `version` (currently `1`), `captured_at` (`YYYY-MM-DD`), and `entries`. Entry fields are `id`, `title`, `lesson`, and `sources`. Optional fields include `scope`, `context`, `kind`, `group`, `time_sensitive`, `story_id`, `task_id`, `record_id`, and `new_status`. Context can provide the request text in `request`, a canonical workspace in `workspace`, a repository or known alias in `repository`, and a list of `evidence_paths`. After-action reviews use `kind: "after_action"` and live in history. A correction targets an existing lesson and proposes a new revision with new evidence.
+
+## Live capture
+
+All events need a single-line `title`, a nonempty `lesson` and an array of `sources`. Including any of the three live fields requires all three. Omitting all three selects manual review. The [tutorial](tutorial.md) supplies a runnable example.
+
+| Field | Contract |
+| --- | --- |
+| `source_event_id` | Stable opaque string per lesson, at most 256 characters. Reuse it for retries. Waystone derives the event ID from it. |
+| `observed_at` | ISO 8601 timestamp with UTC offset. |
+| `evidence_type` | `verified_outcome` or `owning_source` for local verification. `user_statement` needs attributable prompt evidence for automatic preferences. `routine`, `one_off`, `speculation` and `no_lesson` produce counts. |
+| `sources` | Up to 16 single-line references of at most 512 characters each. Use local paths relative to the original workspace or absolute paths. An optional literal fragment after `#` must occur in the file. The local verifier checks ownership, a 4,000,000-byte limit and file identity. It cannot infer whether the text proves the conclusion. |
+| `kind` | Defaults to `lesson`. Advisory kinds include `fact`, `technique`, `procedure`, `correction` and `decision`. Use `after_action` for recent history and optional `group` for its route. Authority changes need human review. |
+| `scope`, `context` | Shared `general`, `personal`, `development` or `projects/ID`. Context can supply `workspace`, `request`, `repository`, `project_required` and `evidence_paths`. The catalog and tracked work constrain project assignment. |
+| `story_id`, `task_id` | Optional related work IDs. Both must identify the same story when supplied. |
+| `time_sensitive` | Optional boolean. True adds `verification_required` on recall. |
+| `record_id`, `expected_revision` | Required together for automatic corrections. Use the record revision from `show`. Optional `new_status` takes `current`, `retired` or `superseded`. An explicit distinct `follow_up` on a status change nominates a review item. |
+
+The response includes `event_id`, `status`, `disposition`, `reason` and `scope`. An unresolved item has null scope and status `needs_clarification`. A successful publication includes `record_id` and `record_revision`. The separate candidate `revision` identifies the proposal for review. A saved event with reason `publication_failed` remains retryable.
+
+## Status and checkpoints
+
+`status` exposes mode, last successful drain, pause state, oldest outstanding timestamp, failure reasons, per-event attempts and recent publication receipts. Reading status consumes one-time notices. The optional `feedback` counters record observed mistakes.
+
+`capture_mode` is best effort. `last_checkpoint`, `capture_gaps` and `open_turns` describe observed delivery. The optional hooks accept `session_id`, `turn_id` and `hook_event_name`. A prompt event also supplies `cwd` and `prompt`. Only a narrowly recognized persistent communication choice, such as “Always reply in Dutch”, can produce a preference. Stop and Interrupt discard response text. The adapter stores opaque session and event hashes and recent cursor state. Gaps count observed interrupted or unmatched turns. A wholly absent turn cannot be detected.
+
+## Work logging
+
+Write all work updates to the matching story folder’s `log.md`, for example `workspace/work/active/u1/log.md`, including when Codex works on Waystone itself. Include the composite task ID on task-level entries. Use a story-level entry for changes that affect the whole story. Write one short entry after a meaningful work step, such as a decision, a verified outcome, a blocker, or a task finishing. Record **what changed**, an evidence reference where available, and **what comes next** if action is pending. The CLI supplies the timestamp and task ID. Story moves add their own log entry.
+
+```text
+- YYYY-MM-DD | u1-t2 | Verified the export | evidence store/screenshots/FILE.png | next review the result
+```
+
+On resume, read the story, the current task, and the last three log entries. Read older entries or linked evidence when needed. Keep progress in the work log and queue a source-linked learning candidate only when the work yields a reusable lesson.
+
+## Project catalog
+
+The optional `workspace/projects.toml` holds an array of projects. Each entry requires a unique `id`. The name defaults to that ID. The optional alias and root lists default to empty. Roots are absolute paths and must be unique. For example, a dedicated checkout could have this entry.
+
+```toml
+[[projects]]
+id = "orchid"
+name = "Orchid"
+aliases = ["orchid-app"]
+roots = ["/home/example/dev/orchid"]
+```
